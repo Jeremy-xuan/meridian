@@ -3021,6 +3021,8 @@
     renderSundial();
     // 社团模式：只有"用社团账号登录"，没有本站密码、注册和演示账号
     $('#sso-entrance').classList.toggle('hidden', !state.ssoMode);
+    const ssoLink = document.querySelector('#sso-entrance a.auth-submit-bar');
+    if (ssoLink) ssoLink.setAttribute('href', '/login?next=' + encodeURIComponent(location.pathname + location.search + location.hash));
     $$('.auth-entrance-inner > .auth-mode-bar, #login-form, #register-form, .demo-ledger').forEach((el) => el.classList.toggle('hidden', state.ssoMode));
     if (state.ssoMode) return;
     // 本地开发模式：默认只显示登录表单；切到“注册”时再显示注册表单
@@ -3035,6 +3037,24 @@
   function showAppShell() {
     $('#auth-view').classList.add('hidden');
     $('#app-shell').classList.remove('hidden');
+  }
+
+  // 工作台深链：/?view=cal、/?view=plaza、/?view=quad、/?new=1（管理员的 admin 也允许）
+  function applyDeepLink() {
+    const p = new URLSearchParams(location.search);
+    const view = p.get('view');
+    const allowed = ['todo', 'quad', 'plaza', 'cal'];
+    if (state.user && state.user.role === 'admin') allowed.push('admin');
+    let used = false;
+    if (view && allowed.includes(view)) {
+      setDdlLens(view);
+      used = true;
+    }
+    if (p.get('new') === '1') {
+      openComposer({ scope: 'personal' });
+      used = true;
+    }
+    return used;
   }
 
   // ==================== EVENTS ====================
@@ -4010,7 +4030,7 @@
         setRealm('ddl');
         setDdlLens('todo');
         await refreshAllData();
-        maybeAutoStartTour(false);
+        if (!applyDeepLink()) maybeAutoStartTour(false);
       } else {
         showAuthGate();
       }

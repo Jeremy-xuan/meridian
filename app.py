@@ -336,6 +336,8 @@ class DDLHandler(BaseHTTPRequestHandler):
             return self.handle_sso_login()
         if SSO_MODE and path == "/sso_callback":
             return self.handle_sso_callback(qs)
+        if path == "/api/aiforus/summary":
+            return self.handle_aiforus_summary()
         if path == "/api/meta":
             return self.handle_meta()
         if path == "/api/auth/me":
@@ -711,6 +713,120 @@ class DDLHandler(BaseHTTPRequestHandler):
                 }
             )
         return result
+
+    # ---------- 给社团主站的只读摘要（签名请求，不是本站用户会话） ----------
+    def _aiforus_user(self, conn):
+        if not SSO_SECRET:
+            return None
+        uid = self.headers.get("X-Aiforus-User", "").strip()
+        ts = self.headers.get("X-Aiforus-Timestamp", "").strip()
+        sig = self.headers.get("X-Aiforus-Signature", "").strip()
+        if not uid.isdigit() or not ts.isdigit() or not sig:
+            return None
+        if abs(time.time() - int(ts)) > 120:
+            return None
+        good = hmac.new(SSO_SECRET.encode(), f"{uid}\n{ts}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, good):
+            return None
+        return conn.execute("SELECT * FROM users WHERE forum_id = ?", (int(uid),)).fetchone()
+
+    def handle_aiforus_summary(self):
+        if not SSO_SECRET:
+            return self.send_error_json("接口未启用", 404)
+        conn = get_conn()
+        try:
+            user_row = self._aiforus_user(conn)
+            if not user_row:
+                return self.send_error_json("签名无效，或用户还没有登录过这个模块", 403)
+            class_tasks = self._enrich_class_tasks(conn, user_row, include_pending=False)
+            personal_rows = conn.execute(
+                "SELECT * FROM personal_tasks WHERE user_id = ? ORDER BY due_at ASC, id ASC",
+                (user_row["id"],),
+            ).fetchall()
+            todo = []
+            done_count = 0
+            for t in class_tasks:
+                if not t.get("is_subscribed"):
+                    continue
+                if t.get("status") == "done":
+                    done_count += 1
+                elif t.get("status") == "todo":
+                    todo.append({
+                        "kind": "class", "title": t.get("title"), "channel": t.get("channel"),
+                        "start_at": t.get("start_at"), "due_at": t.get("due_at"),
+                    })
+            for row in personal_rows:
+                if row["status"] == "done":
+                    done_count += 1
+                elif row["status"] == "todo":
+                    todo.append({
+                        "kind": "personal", "title": row["title"], "channel": row["channel"],
+                        "start_at": row["start_at"] if "start_at" in row.keys() else None,
+                        "due_at": row["due_at"],
+                    })
+            todo.sort(key=lambda t: (t.get("due_at") or "9999-12-31T23:59", 0 if t["kind"] == "class" else 1))
+
+            now = datetime.now()
+            def parse_due(value):
+                try:
+                    return datetime.strptime((value or "")[:16], "%Y-%m-%dT%H:%M")
+                except ValueError:
+                    return None
+
+            def remaining_text(due_dt):
+                if not due_dt:
+                    return ""
+                secs = (due_dt - now).total_seconds()
+                over = secs < 0
+                secs = abs(secs)
+                if secs < 3600:
+                    n, unit = max(1, round(secs / 60)), "分钟"
+                elif secs < 48 * 3600:
+                    n, unit = round(secs / 3600), "小时"
+                else:
+                    n, unit = round(secs / 86400), "天"
+                return f"{'已逾期' if over else '还剩'} {n} {unit}"
+
+            items = []
+            for t in todo[:3]:
+                due_dt = parse_due(t.get("due_at"))
+                title = (t.get("title") or "").strip() or "（无标题）"
+                if not due_dt:
+                    continue
+                weekdays = "一二三四五六日"
+                due_label = f"{due_dt.month}/{due_dt.day} 周{weekdays[due_dt.weekday()]} {due_dt.strftime('%H:%M')}"
+                items.append({
+                    "title": title,
+                    "meta": f"{'班级' if t['kind'] == 'class' else '个人'} · {t.get('channel') or ''}",
+                    "due": due_label,
+                    "remaining": remaining_text(due_dt),
+                    "overdue": due_dt < now,
+                    "url": (PUBLIC_URL or "/"),
+                })
+            first = items[0] if items else None
+            soon = 0
+            for t in todo[1:]:
+                dd = parse_due(t.get("due_at"))
+                if dd and 0 <= (dd - now).total_seconds() <= 7 * 86400:
+                    soon += 1
+            pending = conn.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'").fetchone()[0] if user_row["role"] == "admin" else 0
+            more_parts = []
+            if soon:
+                more_parts.append(f"本周还有 {soon} 条")
+            if pending:
+                more_parts.append(f"另有 {pending} 条待审核")
+            if not more_parts and done_count:
+                more_parts.append(f"已完成 {done_count} 件")
+            return self.send_json({
+                "app": "meridian",
+                "count": f"{len(todo)} 件待办",
+                "headline": ("最近一件已逾期" if first and first.get("overdue") else "下一件截止"),
+                "items": items,
+                "more": " · ".join(more_parts),
+                "generated_at": now.strftime("%Y-%m-%dT%H:%M:%S"),
+            })
+        finally:
+            conn.close()
 
     def handle_my_tasks(self):
         conn = get_conn()
@@ -1564,7 +1680,13 @@ class DDLHandler(BaseHTTPRequestHandler):
 
     def handle_sso_login(self):
         nonce = secrets.token_hex(16)
-        payload = base64.b64encode(urlencode({"nonce": nonce, "return_sso_url": PUBLIC_URL + "/sso_callback"}).encode()).decode()
+        qs = parse_qs(urlparse(self.path).query)
+        next_path = (qs.get("next") or [""])[0]
+        # 只接受本站相对路径，防止开放重定向
+        if not next_path.startswith("/") or next_path.startswith("//") or any(ch in next_path for ch in "\r\n"):
+            next_path = ""
+        return_to = PUBLIC_URL + "/sso_callback" + (("?" + urlencode({"next": next_path})) if next_path else "")
+        payload = base64.b64encode(urlencode({"nonce": nonce, "return_sso_url": return_to}).encode()).decode()
         sig = hmac.new(SSO_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
         target = f"{SITE_URL}/session/sso_provider?" + urlencode({"sso": payload, "sig": sig})
         return self.redirect(target, [f"{NONCE_COOKIE}={nonce}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600{COOKIE_SECURE}"])
@@ -1614,7 +1736,10 @@ class DDLHandler(BaseHTTPRequestHandler):
         finally:
             conn.close()
         _, session = self.build_session_cookie_header(create_session_token(uid))
-        return self.redirect("/", [session, f"{NONCE_COOKIE}=; Path=/; Max-Age=0{COOKIE_SECURE}"])
+        next_path = (qs.get("next") or ["/"])[0]
+        if not next_path.startswith("/") or next_path.startswith("//") or any(ch in next_path for ch in "\r\n"):
+            next_path = "/"
+        return self.redirect(next_path, [session, f"{NONCE_COOKIE}=; Path=/; Max-Age=0{COOKIE_SECURE}"])
 
     # ---------- DingTalk Auto-Ingestion & AI Parsing ----------
 
