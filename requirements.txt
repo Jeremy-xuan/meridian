@@ -1,0 +1,3 @@
+# 核心网站（app.py / db.py / ingestor.py）100% 基于 Python 3.10+ 标准库，无需安装任何第三方依赖！
+# 如需使用 dingtalk_bridge.py 连接钉钉开放平台 Stream 模式，才需要取消下方注释安装：
+# dingtalk-stream>=0.24.0

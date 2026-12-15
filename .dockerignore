@@ -1,0 +1,9 @@
+data/
+*.db
+*.db-wal
+*.db-shm
+**/__pycache__/
+.env
+.git/
+dws/
+.env.worker

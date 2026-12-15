@@ -1,0 +1,27 @@
+# 钉钉 worker：读班级群、推钉钉待办、发绑定验证码。和网页共用同一份代码和 /data 里的数据库。
+FROM python:3.12-slim
+
+ARG TARGETARCH=amd64
+ARG DWS_VERSION=v1.0.72
+# 官方 checksums.txt（v1.0.72）
+ARG DWS_SHA256_amd64=1b28d34e5b0d5ab89c5b37d0ceef1b61182ecd3e280d4d8bd05cf018a220228e
+ARG DWS_SHA256_arm64=d84b37b7ddc079c108bdaf38bcf767d97881729d455bab92c4736752db9348e8
+WORKDIR /app
+COPY fetch_dws.py /tmp/fetch_dws.py
+RUN SHA=$([ "$TARGETARCH" = "arm64" ] && echo "$DWS_SHA256_arm64" || echo "$DWS_SHA256_amd64") \
+ && python /tmp/fetch_dws.py "$DWS_VERSION" "$TARGETARCH" "$SHA" \
+ && chmod 755 /usr/local/bin/dws && rm /tmp/fetch_dws.py \
+ && dws --version
+COPY . /app
+
+# DWS_HOME：公共钉钉账号（站长）的登录凭证，放在只挂给本容器的独立卷里，网页容器看不到；
+# DWS_DISABLE_KEYCHAIN：容器里没有系统钥匙串，凭证存成加密文件
+ENV TZ=Asia/Shanghai \
+    DDL_DB_PATH=/data/champion_ddl.db \
+    DWS_HOME=/dws \
+    DWS_DISABLE_KEYCHAIN=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN useradd -u 10001 -M -d /app meridian
+USER meridian
+CMD ["python", "dingtalk_worker.py"]

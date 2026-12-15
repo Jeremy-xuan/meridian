@@ -1,0 +1,35 @@
+# 部署到社团网站：ddl.aiforus.cv（服务器上放在 /data/stacks/modules/meridian）
+name: module-meridian
+services:
+  meridian:
+    build: .
+    restart: unless-stopped
+    env_file: .env  # SITE_URL、PUBLIC_URL、SSO_SECRET、SESSION_SECRET、ADMIN_GROUPS、OPENAI_BASE_URL、OPENAI_API_KEY、AI_MODEL
+    volumes:
+      - ./data:/data  # SQLite 数据库，每天随 /data/stacks 备份；目录属主要是 10001
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [default, coolify]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify  # 接了两张网，告诉 Traefik 走哪张
+      traefik.http.routers.meridian.rule: Host(`ddl.aiforus.cv`)
+      traefik.http.routers.meridian.entrypoints: http
+      traefik.http.services.meridian.loadbalancer.server.port: "8000"
+  # 钉钉 worker：只在项目内网里和网页通信，不接 Traefik，不对外
+  dingtalk:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    # 只给 worker 它要的变量（SESSION_SECRET、PUBLIC_URL、DINGTALK_*），不给 SSO_SECRET、AI 令牌
+    env_file: .env.worker
+    volumes:
+      - ./data:/data
+      - ./dws:/dws  # 钉钉登录凭证：只挂给 worker；首次登录：docker compose run --rm dingtalk dws auth login --device
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [default, coolify]  # coolify 网络上有 AI 网关；不加 Traefik 标签，所以不对外
+networks:
+  coolify:
+    external: true

@@ -1,0 +1,148 @@
+/* ============================================================
+   MERIDIAN · 全站「纸与墨」主题层（design/todo-ledger 分支）
+   在 styles.css、todo-ledger.css 之后加载。
+   作用：把「刻线待办」的暖纸 / 衬线 / 墨色语言延伸到公共外壳、其他子视图、
+   引导层与弹层，让整站读起来是同一个 MERIDIAN。
+   只改视觉 token、字体与标题/卡片表面；不动布局骨架和交互逻辑。
+   ============================================================ */
+
+:root {
+  --paper: #f4efe4;
+  --sheet: #fbf7ee;
+  --recessed: #ece5d7;
+  --ink: #1d1b17;
+  --ink-2: #4e483e;
+  --ink-3: #6f6758;
+  --line: #dcd4c3;
+  --line-2: #b8ae99;
+  --signal: #b23a2a;
+  --signal-soft: rgba(178, 58, 42, 0.08);
+  --accent: #1d1b17;
+  --accent-soft: rgba(29, 27, 23, 0.06);
+  --bronze: #7d6a4f;
+  --bronze-soft: rgba(125, 106, 79, 0.1);
+  --success: #2f6a52;
+  --success-soft: rgba(47, 106, 82, 0.09);
+  --privacy: #5e5668;
+  --privacy-soft: rgba(94, 86, 104, 0.09);
+  --hover-tint: rgba(29, 27, 23, 0.045);
+  --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, "Times New Roman", serif;
+  --font-display: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, "Times New Roman", serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+}
+html[data-theme="night"] {
+  --paper: #12110e;
+  --sheet: #1b1915;
+  --recessed: #25221b;
+  --ink: #ece5d7;
+  --ink-2: #b8b0a0;
+  --ink-3: #948b7a;
+  --line: #2d2a23;
+  --line-2: #4a4439;
+  --signal: #e6856f;
+  --signal-soft: rgba(230, 133, 111, 0.13);
+  --accent: #ece5d7;
+  --accent-soft: rgba(236, 229, 215, 0.09);
+  --bronze: #c9b28f;
+  --bronze-soft: rgba(201, 178, 143, 0.13);
+  --success: #7bb89b;
+  --success-soft: rgba(123, 184, 155, 0.13);
+  --privacy: #b0a6c2;
+  --privacy-soft: rgba(176, 166, 194, 0.13);
+  --hover-tint: rgba(236, 229, 215, 0.055);
+}
+
+body {
+  background-color: var(--paper);
+  background-image: none;
+  font-family: var(--font-sans);
+}
+
+/* ---------- 共享页头：去掉英文旁白，宋体标题 ---------- */
+.lens-head { border-bottom: 1px solid var(--ink); padding-bottom: 18px; gap: 20px 32px; align-items: flex-end; }
+.lens-head > div:first-child > .lbl { display: none; }
+.lens-title-row { margin-top: 0; align-items: baseline; gap: 14px; }
+.lens-head h1 { font-family: var(--font-display); font-size: clamp(32px, 3vw, 42px); font-weight: 700; letter-spacing: 0.04em; line-height: 1.15; color: var(--ink); }
+.lens-sub { font-size: 12.5px; color: var(--ink-2); }
+.aside-rule-head h2 { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: 0.03em; }
+.aside-rule-head .lbl { font-family: var(--font-sans); letter-spacing: 0; text-transform: none; font-size: 11px; color: var(--ink-3); }
+
+/* ---------- 十字象限 ---------- */
+.quad-top-bar { height: auto; min-height: 62px; padding: 12px 36px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.quad-top-left h1 { font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: 0.05em; }
+.quad-top-left > .lbl.signal-ink, .quad-top-left > .vh-rule { display: none; }
+.quad-hint-txt { font-family: var(--font-sans); font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--ink-3); }
+.vh-legend { font-family: var(--font-sans); letter-spacing: 0; text-transform: none; font-size: 11.5px; }
+.quad-top-right .sub-chip { font-size: 12px; }
+
+/* ---------- 流式日历 ---------- */
+.cal-top-bar { background: var(--paper); border-bottom: 1px solid var(--line); }
+.cal-period-title { font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: 0.03em; }
+.cal-top-left > .lbl.signal-ink, .cal-top-left > .vh-rule { display: none; }
+.cal-legend, .cal-foot { color: var(--ink-3); }
+
+/* ---------- 弹层 / 详情 ---------- */
+.pop-name { font-family: var(--font-display); font-weight: 700; letter-spacing: 0.03em; }
+.folio-title { font-family: var(--font-display); font-size: 26px; font-weight: 700; letter-spacing: 0.02em; line-height: 1.35; }
+.palette-input { font-family: var(--font-sans); font-size: 17px; }
+
+/* ---------- 引导导览：从仪表面板变成一张「说明卡」 ---------- */
+.tour-spotlight {
+  border: 1.5px solid #f4efe4;
+  box-shadow: 0 0 0 9999px rgba(22, 17, 12, 0.72), 0 0 0 4px rgba(244, 239, 228, 0.14);
+}
+.tour-card {
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  box-shadow: 8px 8px 0 rgba(22, 17, 12, 0.2);
+  padding: 20px 22px 18px;
+}
+.tour-card-head { align-items: baseline; }
+#tour-step-lbl { font-family: var(--font-sans); font-size: 11.5px; font-weight: 500; letter-spacing: 0.12em; color: var(--signal); }
+.tour-skip-btn { font-family: var(--font-sans); font-size: 11.5px; letter-spacing: 0; color: var(--ink-2); min-height: 32px; padding: 0 2px; }
+.tour-prog-ticks { gap: 4px; margin-top: 12px; }
+.tour-prog-ticks i { height: 2px; background: var(--line); }
+.tour-prog-ticks i.past { background: var(--ink); }
+.tour-prog-ticks i.cur { background: var(--signal); }
+.tour-title { font-family: var(--font-display); margin-top: 16px; font-size: 24px; font-weight: 700; letter-spacing: 0.03em; line-height: 1.28; }
+.tour-desc { margin-top: 10px; font-size: 13px; line-height: 1.75; color: var(--ink-2); }
+.tour-tip { margin-top: 12px; padding: 9px 12px; background: var(--paper); border-left: 2px solid var(--signal); font-family: var(--font-sans); font-size: 12px; line-height: 1.6; color: var(--ink); }
+.tour-card-foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.tour-card-foot .btn-arch { min-height: 36px; }
+
+@media (max-width: 780px) {
+  .quad-top-bar { padding: 10px 16px; min-height: 0; gap: 10px; flex-wrap: wrap; }
+  .quad-top-left h1 { font-size: 24px; }
+  .quad-hint-txt { display: none; }
+  .cal-top-bar { padding: 10px 14px; }
+  .cal-period-title { font-size: 20px; }
+}
+
+/* ---------- 大模块换乘条（论坛 ↔ MERIDIAN） ---------- */
+.module-transfer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 32px;
+  background: #262119;
+  color: #c5bca9;
+  border-bottom: 1px solid #3b3428;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.module-transfer-bar a { color: inherit; text-decoration: none; }
+.module-transfer-bar a:hover { color: #f3ecdd; text-decoration: underline; text-underline-offset: 3px; }
+.module-transfer-bar .transfer-back { color: #f3ecdd; font-weight: 500; }
+.module-transfer-bar .transfer-sep { color: #6f6758; }
+.module-transfer-bar .transfer-context strong { color: #f3ecdd; font-weight: 600; letter-spacing: 0.1em; }
+.module-transfer-bar .transfer-more { margin-left: auto; color: #c5bca9; }
+@media (max-width: 780px) {
+  .module-transfer-bar { height: 28px; padding: 0 12px; gap: 7px; font-size: 11px; }
+  .module-transfer-bar .transfer-extra { display: none; }
+  .module-transfer-bar .transfer-more { display: none; }
+}

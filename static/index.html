@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f8f8f6" />
+  <title>MERIDIAN · 冠军班 DDL 与资料工作台</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/todo-ledger.css" />
+  <link rel="stylesheet" href="/static/meridian-paper.css" />
+</head>
+<body>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- ==================== 1. SUNDIAL ARCHITECTURAL AUTH GATE ==================== -->
+  <main id="auth-view" class="auth-gate hidden">
+    <section class="auth-poster">
+      <header class="auth-poster-head">
+        <div class="auth-poster-brand">
+          <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor">
+            <rect x="3" y="3" width="26" height="26" stroke-width="1.3"/>
+            <line x1="16" y1="0.5" x2="16" y2="31.5" stroke-width="1.1"/>
+            <line x1="0.5" y1="16" x2="31.5" y2="16" stroke-width="1.1"/>
+            <polygon points="16,6 26,16 16,26 6,16" stroke-width="1.15"/>
+            <rect x="14.2" y="14.2" width="3.6" height="3.6" fill="var(--signal)" stroke="none"/>
+          </svg>
+          <div>
+            <div class="auth-brand-cn" id="auth-class-title">MERIDIAN · 冠军班</div>
+            <div class="lbl on-ink">CLASS DEADLINE & ARCHIVE SYSTEM</div>
+          </div>
+        </div>
+        <div class="lbl on-ink auth-edition-tag">ACADEMIC OBSERVATORY</div>
+      </header>
+
+      <div class="auth-poster-copy rise">
+        <div class="lbl on-ink" style="margin-bottom:18px">AP · 大学申请 · 推荐信 · 课程作业 — 统一协同</div>
+        <h1 class="auth-headline">
+          截止线之前，<br />
+          一切<span class="signal-ink">从容</span>。
+        </h1>
+        <p class="auth-manifesto">
+          班委发布的公共 DDL 自动同步至全班；而完成状态、在你眼中的重要等级、私人备注与隐私模式——这些主权，始终只属于你自己。
+        </p>
+      </div>
+
+      <div class="auth-dial-wrap">
+        <svg id="auth-sundial-svg" viewBox="0 0 420 226" class="auth-sundial-svg" fill="none" stroke="currentColor" stroke-linecap="square"></svg>
+        <div class="auth-dial-readout">
+          <div id="auth-dial-time" class="num auth-dial-clock">--:--</div>
+          <div id="auth-dial-left" class="lbl on-ink auth-dial-sub">此刻 · 校准中</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="auth-entrance">
+      <div class="auth-entrance-inner">
+        <!-- 社团模式：用社团账号登录（本地开发模式下隐藏，显示下面原来的账号表单） -->
+        <div id="sso-entrance" class="auth-form hidden">
+          <div class="auth-mode-bar"><span class="auth-mode-btn active">登入</span><span class="lbl auth-mode-en">SIGN IN</span></div>
+          <p class="auth-manifesto" style="color:var(--ink-2)">用社团账号登录，密码只在社团网站输入，登录完自动回到这里。第一次进来默认订阅全部科目频道，之后可以在「03 公共广场」调整。</p>
+          <a href="/login" class="auth-submit-bar" style="text-decoration:none"><span>用社团账号登录</span><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 10h13M11 5l5 5-5 5"/></svg></a>
+        </div>
+        <div class="auth-mode-bar">
+          <button type="button" class="auth-mode-btn active" data-auth-tab="login">登入</button>
+          <button type="button" class="auth-mode-btn" data-auth-tab="register">注册</button>
+          <span id="auth-mode-lbl" class="lbl auth-mode-en">SIGN IN</span>
+        </div>
+
+        <form id="login-form" class="auth-form">
+          <label class="field-block">
+            <span class="lbl">用户名</span>
+            <input type="text" id="login-username" class="field field-lg" placeholder="字母 / 数字 / 下划线" autocomplete="username" required />
+          </label>
+          <label class="field-block">
+            <span class="lbl">密码</span>
+            <input type="password" id="login-password" class="field field-lg" placeholder="请输入登录密码" autocomplete="current-password" required />
+          </label>
+          <div id="login-error" class="auth-err hidden"></div>
+          <button type="submit" class="auth-submit-bar">
+            <span>进入工作台</span>
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+          </button>
+        </form>
+
+        <form id="register-form" class="auth-form hidden">
+          <div class="field-grid-2">
+            <label class="field-block">
+              <span class="lbl">用户名</span>
+              <input type="text" id="reg-username" class="field field-lg" placeholder="3-24 位小写字母/数字" required />
+            </label>
+            <label class="field-block">
+              <span class="lbl">显示名</span>
+              <input type="text" id="reg-display" class="field field-lg" placeholder="同学们如何称呼你" required />
+            </label>
+          </div>
+          <div class="field-grid-2">
+            <label class="field-block">
+              <span class="lbl">设置密码</span>
+              <input type="password" id="reg-password" class="field field-lg" placeholder="至少 6 位" required />
+            </label>
+            <label class="field-block">
+              <span class="lbl">班级邀请码</span>
+              <input type="text" id="reg-invite" class="field field-lg mono-upper" placeholder="向班委索取" required />
+            </label>
+          </div>
+          <div class="field-block">
+            <span class="lbl">订阅的科目频道</span>
+            <div id="reg-channels-box" class="reg-channel-grid"></div>
+          </div>
+          <div id="reg-error" class="auth-err hidden"></div>
+          <button type="submit" class="auth-submit-bar">
+            <span>加入班级</span>
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+          </button>
+        </form>
+
+        <div class="demo-ledger">
+          <div class="lbl" style="margin-bottom:10px">演示账号 · 一键填入</div>
+          <button type="button" id="fill-admin-btn" class="demo-row-btn">
+            <span class="demo-seal">林</span>
+            <span class="demo-row-info">
+              <strong>林班长</strong>
+              <span class="lbl">班委 · 管理员</span>
+            </span>
+            <span class="mono-dim">admin</span>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M7 4l6 6-6 6"/></svg>
+          </button>
+          <button type="button" id="fill-student-btn" class="demo-row-btn">
+            <span class="demo-seal">陈</span>
+            <span class="demo-row-info">
+              <strong>陈同学</strong>
+              <span class="lbl">普通同学 · 个人视角</span>
+            </span>
+            <span class="mono-dim">student</span>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M7 4l6 6-6 6"/></svg>
+          </button>
+          <button type="button" id="fill-invite-btn" class="demo-invite-fill">
+            演示班级邀请码 <span class="tok-code">CHAMPION2026</span> · 点此填入注册码
+          </button>
+        </div>
+      </div>
+      <div class="lbl auth-footnote">可安装为 PWA · SQLite 数据实时持久化</div>
+    </section>
+  </main>
+
+  <!-- ==================== 2. DUAL-REALM ARCHITECTURAL WORKSPACE ==================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- 大模块换乘条：从论坛进入 MERIDIAN 时的薄层，不替代模块自己的导航 -->
+    <div class="module-transfer-bar" aria-label="站点导航">
+      <a href="https://aiforus.cv" class="transfer-back">← AI 社团</a>
+      <span class="transfer-sep" aria-hidden="true">/</span>
+      <span class="transfer-context">大模块 <strong>MERIDIAN</strong><span class="transfer-extra"> · 冠军班学习台</span></span>
+      <a href="https://aiforus.cv/tools" class="transfer-more">论坛的其他模块与工具 →</a>
+    </div>
+    <!-- Top 48px Architectural Realm Header (I DDL 专区 | II 资料集合库) -->
+    <header class="realm-topbar">
+      <button type="button" id="brand-home-btn" class="topbar-brand" title="回到 DDL 刻线待办">
+        <svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor">
+          <rect x="3" y="3" width="26" height="26" stroke-width="1.3"/>
+          <line x1="16" y1="0.5" x2="16" y2="31.5" stroke-width="1.1"/>
+          <line x1="0.5" y1="16" x2="31.5" y2="16" stroke-width="1.1"/>
+          <polygon points="16,6 26,16 16,26 6,16" stroke-width="1.15"/>
+          <rect x="14.2" y="14.2" width="3.6" height="3.6" fill="var(--signal)" stroke="none"/>
+        </svg>
+        <span class="brand-en">MERIDIAN</span>
+        <span class="brand-sep">/</span>
+        <span id="nav-class-name" class="brand-cn">冠军班</span>
+      </button>
+
+      <!-- Right: Live Clock, DingTalk Ingest, Quick Search (⌘K) & User Seal -->
+      <div class="topbar-right">
+        <div id="live-clock" class="live-clock">12/11 <span>00:00</span><em class="signal-ink">:00</em></div>
+        <button type="button" id="top-dingtalk-btn" class="top-tool-btn" title="钉钉群 DDL 智能收录与日志">
+          <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 4h14v9H9l-4 3v-3H3z"/><path d="M7 8.5h6"/></svg>
+          <span class="kbd-mini" style="color:inherit">钉钉收录</span>
+        </button>
+        <button type="button" id="top-tour-btn" class="top-tool-btn" title="新手交互引导（高亮功能介绍）">
+          <span class="kbd-mini" style="color:inherit">? 引导</span>
+        </button>
+        <button type="button" id="top-search-btn" class="top-tool-btn" title="全局检索 (⌘K 或 /)">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 3h10v10H3zM13 13l5 5"/></svg>
+          <span class="kbd-mini">⌘K</span>
+        </button>
+        <div class="seal-wrap">
+          <button type="button" id="seal-trigger-btn" class="user-stamp-btn" aria-label="个人设置与账号菜单">
+            <span id="stamp-name">林班长</span>
+            <span id="stamp-role" class="stamp-role-tag">班委</span>
+          </button>
+          <div id="seal-popover" class="seal-popover hidden">
+            <div id="pop-display-name" class="pop-name">林班长</div>
+            <div id="pop-meta" class="lbl pop-meta">班委管理员 · @admin</div>
+            <div class="lbl pop-sec-lbl">我订阅的科目频道</div>
+            <ul id="pop-channel-toggles" class="channel-toggle-list dense"></ul>
+            <!-- 钉钉提醒：绑定钉钉账号后，班级 DDL 推到钉钉待办 -->
+            <div id="pop-dt" class="hidden">
+              <div class="lbl pop-sec-lbl">钉钉提醒</div>
+              <p id="pop-dt-status" class="pop-dt-status"></p>
+              <div id="pop-dt-row" class="pop-actions hidden">
+                <input type="text" id="pop-dt-input" class="field flex-1" autocomplete="off" maxlength="24" />
+                <button type="button" id="pop-dt-submit" class="btn-arch quiet">确定</button>
+              </div>
+              <div class="pop-actions"><button type="button" id="pop-dt-action" class="btn-arch quiet flex-1">绑定钉钉</button></div>
+            </div>
+            <div class="pop-actions">
+              <button type="button" id="pop-theme-btn" class="btn-arch quiet flex-1">夜间模式</button>
+              <button type="button" id="pop-ics-btn" class="btn-arch quiet">导出 .ICS</button>
+            </div>
+            <div class="pop-actions" style="margin-top:8px">
+              <button type="button" id="pop-tour-btn" class="btn-arch quiet flex-1">新手引导</button>
+              <button type="button" id="pop-logout-btn" class="btn-arch quiet flex-1">退出账号</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- Top-level realms: absolutely centered on wide screens; second row on narrow screens.
+           Kept after .topbar-right in DOM so keyboard Tab order matches the visible layout. -->
+      <nav class="realm-nav" aria-label="顶层大类专区">
+        <button type="button" class="realm-tab active" data-realm="ddl">
+          <span class="realm-roman">I</span>
+          <span>DDL 专区</span>
+        </button>
+        <button type="button" class="realm-tab" data-realm="archive">
+          <span class="realm-roman">II</span>
+          <span>资料集合库</span>
+          <span class="phase-chip">二期</span>
+        </button>
+      </nav>
+    </header>
+    <div id="seal-scrim" class="scrim-invisible hidden"></div>
+
+    <!-- Main Expansive Canvas (recedes subtly when Detail Folio opens) -->
+    <div id="spatial-stage" class="spatial-stage">
+
+      <!-- ==================== REALM I: DDL 专区 ==================== -->
+      <div id="realm-ddl" class="realm-container">
+
+        <!-- 01. 刻线待办 (Gravitational Horizon + Hairline Stream + Right Weekly Rhythm) -->
+        <section id="view-todo" class="lens-view">
+          <div class="canvas-wrap">
+            <header class="lens-head">
+              <div class="todo-mast">
+                <div id="todo-eyebrow" class="todo-date-line">2026 年 12 月 15 日 · 星期二</div>
+                <h1>刻线待办</h1>
+              </div>
+              <div class="todo-summary" role="status" aria-label="待办概况">
+                <span><strong id="stat-todo">0</strong> 件待办</span>
+                <span><strong id="stat-urgent">0</strong> 件 48 小时内截止</span>
+                <span><strong id="stat-done">0</strong> 件已完成</span>
+              </div>
+            </header>
+
+            <!-- Gravitational Time Horizon Needle Ruler -->
+            <div class="horizon-band">
+              <div class="horizon-bar-head">
+                <div class="horizon-bar-left">
+                  <span class="horizon-title">时间刻线</span>
+                  <div class="horizon-scale-seg" id="horizon-scale-seg" role="group" aria-label="时间地平线视野范围">
+                    <button type="button" class="h-scale-btn" data-h-scale="day" aria-pressed="false">1 天</button>
+                    <button type="button" class="h-scale-btn" data-h-scale="week" aria-pressed="false">1 周</button>
+                    <button type="button" class="h-scale-btn active" data-h-scale="month" aria-pressed="true">1 月</button>
+                  </div>
+                  <button type="button" id="horizon-beyond-btn" class="horizon-beyond-btn hidden" title="切换至 1 月全景视野"></button>
+                </div>
+                <div class="horizon-bar-right">
+                  <span class="horizon-legend">◆ 班级　□ 个人　红色 = 重要</span>
+                  <button type="button" id="toggle-horizon-btn" class="text-hover-btn">收起刻线 −</button>
+                </div>
+                <span id="horizon-hover-card" class="horizon-hover-card hidden"></span>
+              </div>
+              <button type="button" id="horizon-lead" class="horizon-lead" aria-label="下一件截止事项">
+                <span class="lead-time">
+                  <span class="lead-kicker" id="lead-kicker">下一件截止</span>
+                  <span class="lead-cd"><strong id="lead-num">—</strong><em id="lead-unit"></em><span class="lead-after" id="lead-after"></span></span>
+                </span>
+                <span class="lead-info">
+                  <span class="lead-title" id="lead-title">正在读取待办</span>
+                  <span class="lead-meta"><span id="lead-due"></span><span id="lead-scope"></span></span>
+                </span>
+                <span class="lead-arrow" aria-hidden="true">→</span>
+              </button>
+              <div id="horizon-track-wrap" class="horizon-wrap">
+                <div class="horizon-track">
+                  <div class="h-axis-base"></div>
+                  <div id="h-axis-urgent" class="h-axis-urgent"></div>
+                  <div id="horizon-ticks-layer"></div>
+                  <div id="horizon-pins-layer"></div>
+                </div>
+                <div id="horizon-ranges-layer" class="horizon-ranges-layer hidden"></div>
+              </div>
+            </div>
+
+            <!-- Intuitive Clean Filter & Sort Strip (NO awkward prose cycling!) -->
+            <div class="filter-strip">
+              <div class="filter-left">
+                <div class="seg-tabs" id="todo-status-tabs">
+                  <button type="button" class="seg-tab active" data-st="todo" aria-pressed="true">待办</button>
+                  <button type="button" class="seg-tab" data-st="all" aria-pressed="false">全部</button>
+                  <button type="button" class="seg-tab" data-st="done" aria-pressed="false">已完成</button>
+                  <button type="button" class="seg-tab" data-st="ignored" aria-pressed="false">不适用</button>
+                </div>
+                <span class="strip-sep"></span>
+                <button type="button" id="todo-sub-btn" class="sub-chip active" aria-pressed="true">仅看已订阅科目</button>
+              </div>
+
+              <div class="filter-right" id="todo-filter-panel">
+                <button type="button" id="todo-filter-toggle" class="filter-toggle" aria-expanded="false" aria-controls="todo-filter-panel">筛选</button>
+                <div class="inline-search">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 3h10v10H3zM13 13l5 5"/></svg>
+                  <input type="search" id="todo-search" placeholder="搜索任务、科目或标签" aria-label="搜索待办" />
+                </div>
+
+                <div class="arch-dd" data-dd="source">
+                  <button type="button" class="arch-dd-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="arch-dd-k">来源</span>
+                    <span class="arch-dd-v" id="dd-val-source">全部</span>
+                    <svg class="arch-dd-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg>
+                  </button>
+                  <div class="arch-dd-menu hidden" role="listbox">
+                    <button type="button" class="arch-dd-opt active" data-dd-opt="source" data-val="all" data-lbl="全部"><span>全部来源</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="source" data-val="class" data-lbl="班级"><span class="dd-opt-with-dia"><em class="dia solid"></em>班级公共</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="source" data-val="personal" data-lbl="个人"><span class="dd-opt-with-dia"><em class="dia solid sq"></em>个人任务</span><i>✓</i></button>
+                  </div>
+                </div>
+
+                <div class="arch-dd" data-dd="prio">
+                  <button type="button" class="arch-dd-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="arch-dd-k">重要度</span>
+                    <span class="arch-dd-v" id="dd-val-prio">全部</span>
+                    <svg class="arch-dd-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg>
+                  </button>
+                  <div class="arch-dd-menu hidden" role="listbox">
+                    <button type="button" class="arch-dd-opt active" data-dd-opt="prio" data-val="all" data-lbl="全部"><span>全部重要度</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="prio" data-val="high" data-lbl="高"><span class="dd-opt-with-dia prio-high-ink"><em class="dia solid"></em>高重要</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="prio" data-val="medium" data-lbl="中"><span class="dd-opt-with-dia prio-medium-ink"><em class="dia solid"></em>中重要</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="prio" data-val="low" data-lbl="低"><span class="dd-opt-with-dia prio-low-ink"><em class="dia solid"></em>低重要</span><i>✓</i></button>
+                  </div>
+                </div>
+
+                <div class="arch-dd" data-dd="sort">
+                  <button type="button" class="arch-dd-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="arch-dd-k">排序</span>
+                    <span class="arch-dd-v" id="dd-val-sort">智能</span>
+                    <svg class="arch-dd-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg>
+                  </button>
+                  <div class="arch-dd-menu hidden" role="listbox">
+                    <button type="button" class="arch-dd-opt active" data-dd-opt="sort" data-val="smart" data-lbl="智能"><span>重要×紧急 智能排序</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="sort" data-val="due" data-lbl="截止时间"><span>按截止时间</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="sort" data-val="prio" data-lbl="重要等级"><span>按重要等级</span><i>✓</i></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2-Column Main Stream + Lightweight Weekly Rhythm Sidebar -->
+            <div class="todo-grid">
+              <div class="todo-stream-col">
+                <div id="todo-list-groups"></div>
+              </div>
+              <aside class="rhythm-aside">
+                <div class="aside-sec">
+                  <div class="aside-head">
+                    <h3>这一周</h3>
+                    <button type="button" class="text-hover-btn aside-jump" data-jump-cal="today">打开日历 →</button>
+                  </div>
+                  <div id="rhythm-week-strip" class="week-strip"></div>
+                </div>
+
+                <div class="aside-sec">
+                  <div class="aside-head">
+                    <h3>今天</h3>
+                    <span id="rhythm-today-md" class="aside-date">12/15</span>
+                  </div>
+                  <div id="rhythm-today-agenda" class="today-agenda-list"></div>
+                  <button type="button" class="aside-link-btn" data-jump-cal="today">在日历里安排时间 →</button>
+                </div>
+
+                <div class="aside-sec collective-box">
+                  <div class="aside-head">
+                    <h3>班级进度</h3>
+                    <span class="aside-date">匿名汇总</span>
+                  </div>
+                  <div class="collective-row">
+                    <div class="collective-pct"><strong id="collective-pct-num">0</strong><span>%</span></div>
+                    <div class="collective-sub" id="collective-sub-txt">公共任务平均达成率</div>
+                  </div>
+                  <div class="collective-bar" aria-hidden="true"><i id="collective-bar-fill"></i></div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+        <!-- 02. 十字象限 (Open Logarithmic Cartesian Coordinate Field) -->
+        <section id="view-quad" class="lens-view lens-flex-col hidden">
+          <div class="quad-top-bar">
+            <div class="quad-top-left">
+              <span class="lbl signal-ink">02</span>
+              <span class="vh-rule"></span>
+              <h1>十字象限</h1>
+              <span class="quad-hint-txt">上下拖动任意坐标点，即可改写个人重要度</span>
+            </div>
+            <div class="quad-top-right">
+              <button type="button" id="quad-sub-btn" class="sub-chip active">✓ 仅已订阅</button>
+              <span class="lbl vh-legend"><i class="dia solid"></i>班级</span>
+              <span class="lbl vh-legend"><i class="dia solid sq"></i>个人</span>
+            </div>
+          </div>
+          <div class="quad-scroll-host">
+            <div id="quad-field" class="quad-field"></div>
+          </div>
+        </section>
+
+        <!-- 03. 公共广场 (Class Timetable + Proposals + Channel Toggles) -->
+        <section id="view-plaza" class="lens-view hidden">
+          <div class="canvas-wrap">
+            <header class="lens-head">
+              <div>
+                <div class="lbl">03 / CLASS AGORA · SHARED TIMETABLE</div>
+                <div class="lens-title-row">
+                  <h1>公共广场</h1>
+                  <span id="plaza-sub-meta" class="lens-sub">全班公共 DDL 统一汇总 · 匿名完成进度与同学提议队列</span>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <button type="button" id="plaza-dingtalk-btn" class="btn-arch quiet">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 4h14v9H9l-4 3v-3H3z"/><path d="M7 8.5h6"/></svg>
+                  <span>从钉钉群收录</span>
+                </button>
+                <button type="button" id="plaza-create-btn" class="btn-arch solid">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
+                  <span id="plaza-create-lbl">提议新的公共 DDL</span>
+                </button>
+              </div>
+            </header>
+
+            <div id="plaza-channel-strip" class="channel-code-strip"></div>
+
+            <div class="plaza-grid">
+              <div id="plaza-timetable" class="plaza-timetable"></div>
+              <aside class="plaza-aside">
+                <header class="aside-rule-head">
+                  <h2>提议队列</h2>
+                  <span id="plaza-pending-lbl" class="lbl">0 待审核</span>
+                </header>
+                <div id="plaza-proposals-list"></div>
+
+                <header class="aside-rule-head" style="margin-top:38px">
+                  <h2>科目频道订阅</h2>
+                  <span class="lbl">CHANNELS</span>
+                </header>
+                <ul id="plaza-channel-toggles" class="channel-toggle-list"></ul>
+                <p class="aside-footnote">退订的科目不会出现在你的刻线待办与十字象限中；「全体通用」对全员生效。</p>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+        <!-- 04. 流式日历 (Month / Week / Day / Agenda + Click-and-Drag Schedule) -->
+        <section id="view-cal" class="lens-view lens-flex-col hidden">
+          <div class="cal-top-bar">
+            <div class="cal-top-left">
+              <span class="lbl signal-ink">04</span>
+              <span class="vh-rule"></span>
+              <h2 id="cal-period-title" class="cal-period-title">2026 年 12 月</h2>
+              <div class="cal-nav-pair">
+                <button type="button" id="cal-prev-btn" class="sq-btn" aria-label="上一周期">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M13 4l-6 6 6 6"/></svg>
+                </button>
+                <button type="button" id="cal-today-btn" class="sq-btn text">今天</button>
+                <button type="button" id="cal-next-btn" class="sq-btn" aria-label="下一周期">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M7 4l6 6-6 6"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="cal-top-right">
+              <div class="seg-mini">
+                <button type="button" class="seg-mini-btn active" data-cal-mode="month">月</button>
+                <button type="button" class="seg-mini-btn" data-cal-mode="week">周</button>
+                <button type="button" class="seg-mini-btn" data-cal-mode="day">日</button>
+                <button type="button" class="seg-mini-btn" data-cal-mode="agenda">日程</button>
+              </div>
+              <button type="button" id="cal-new-ddl-btn" class="sq-btn text cal-act-ddl" title="在当前日期新建 DDL 截止刻线">
+                <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M2 10h11"/><polygon points="15,7 18,10 15,13 12,10" fill="currentColor" stroke="none"/></svg>
+                <span>+ DDL</span>
+              </button>
+              <button type="button" id="cal-new-range-btn" class="sq-btn text cal-act-range" title="在当前日期新建时间区间块">
+                <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><rect x="3" y="5" width="14" height="10" fill="currentColor" fill-opacity="0.18"/><path d="M3 5v10"/></svg>
+                <span>+ 区间</span>
+              </button>
+              <button type="button" id="cal-export-ics-btn" class="sq-btn text" title="导出 .ics 同步至手机日历">
+                <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M10 3v10M6 9l4 4 4-4M3 17h14"/></svg>
+                <span>.ICS</span>
+              </button>
+            </div>
+          </div>
+          <div id="cal-canvas-host" class="cal-canvas-host"></div>
+        </section>
+
+        <!-- 05. 班委中枢 (Admin Only Studio) -->
+        <section id="view-admin" class="lens-view hidden">
+          <div class="canvas-wrap">
+            <header class="lens-head">
+              <div>
+                <div class="lbl">05 / GOVERNANCE CONSOLE · ADMIN ONLY</div>
+                <div class="lens-title-row">
+                  <h1>班委中枢</h1>
+                  <span class="lens-sub">管理班级档案、邀请码、科目频道、成员权限及隐私隔离的进度巡检</span>
+                </div>
+              </div>
+            </header>
+
+            <div class="admin-studio-grid">
+              <div class="admin-col">
+                <header class="aside-rule-head">
+                  <h2>班级档案与邀请码</h2>
+                  <span class="lbl">SETTINGS</span>
+                </header>
+                <form id="admin-settings-form" class="admin-form-block">
+                  <div class="field-grid-2">
+                    <label class="field-block">
+                      <span class="lbl">班级名称</span>
+                      <input type="text" id="admin-class-name" class="field" required />
+                    </label>
+                    <label class="field-block">
+                      <span class="lbl">注册邀请码</span>
+                      <input type="text" id="admin-invite-code" class="field mono-upper" required />
+                    </label>
+                  </div>
+                  <button type="submit" class="btn-arch solid">保存班级设置</button>
+                </form>
+
+                <header class="aside-rule-head" style="margin-top:40px">
+                  <h2>科目频道管理</h2>
+                  <span class="lbl">CHANNELS</span>
+                </header>
+                <div id="admin-channels-list" class="admin-ch-ledger"></div>
+                <form id="admin-add-channel-form" class="admin-add-ch-row">
+                  <input type="text" id="new-channel-name" class="field" placeholder="新科目名称（如 AP 化学）" required />
+                  <input type="color" id="new-channel-color" value="#525258" class="color-swatch-input" title="频道色标" />
+                  <button type="submit" class="btn-arch">添加频道</button>
+                </form>
+              </div>
+
+              <div class="admin-col">
+                <header class="aside-rule-head">
+                  <h2>成员名册与进度巡检</h2>
+                  <span id="admin-member-count-lbl" class="lbl">0 人</span>
+                </header>
+                <div class="privacy-notice-bar hatch">
+                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 9h12v8H4zM7 9V4h6v5M10 12v2"/></svg>
+                  <span>隐私铁律：点击「查看进度」仅展示公开任务及未开隐私模式的个人任务；同学设为隐私模式的个人任务与全部私人备注在服务端严格屏蔽。</span>
+                </div>
+                <div id="admin-members-list" class="admin-members-ledger"></div>
+              </div>
+            </div>
+
+            <!-- DingTalk Auto-Ingestion & AI Parser Settings -->
+            <div class="admin-dt-section">
+              <header class="aside-rule-head">
+                <h2>钉钉群自动收录与 AI 解析配置</h2>
+                <span class="lbl">DINGTALK AUTO-INGEST · 老师与同学发言均可自动收录</span>
+              </header>
+              <form id="admin-dt-form" class="admin-dt-grid">
+                <div class="admin-dt-col">
+                  <div class="field-block">
+                    <p id="admin-dt-worker" class="lbl hidden" style="margin-bottom:10px"></p>
+                    <span class="lbl">专属自动接收地址（供钉钉机器人 Webhook / 快捷指令 / Stream 桥接器调用）</span>
+                    <div class="dt-url-row">
+                      <input type="text" id="admin-dt-webhook-url" class="field mono-field" readonly />
+                      <button type="button" id="admin-dt-copy-url" class="btn-arch quiet sm">复制地址</button>
+                      <button type="button" id="admin-dt-regen-token" class="btn-arch quiet sm">重置密钥</button>
+                    </div>
+                  </div>
+
+                  <div class="comp-privacy-row" style="border-color:var(--line-2);background:var(--paper)">
+                    <div class="comp-privacy-copy">
+                      <strong>全员（老师 + 同学）钉钉发言自动直发</strong>
+                      <small>开启后，任何同学或老师在群里发出的有效 DDL/区间都会免审直接同步全班（闲聊与重复任务自动过滤）。</small>
+                    </div>
+                    <button type="button" id="admin-dt-auto-toggle" class="rect-toggle on" role="switch" aria-checked="true" aria-label="全员直发开关"><span></span></button>
+                  </div>
+
+                  <label class="field-block">
+                    <span class="lbl">钉钉机器人加签密钥（可选 · SEC 开头）</span>
+                    <input type="text" id="admin-dt-secret" class="field mono-field" placeholder="如不使用加签可留空，默认校验上方 Token" />
+                  </label>
+
+                  <div class="dt-bridge-hint">
+                    <div class="lbl" style="margin-bottom:6px">免公网服务器 · 钉钉 Stream 模式本机监听命令</div>
+                    <code id="admin-dt-stream-cmd">python dingtalk_bridge.py --client-id &lt;AppKey&gt; --client-secret &lt;AppSecret&gt; --token ...</code>
+                  </div>
+                </div>
+
+                <div class="admin-dt-col">
+                  <div class="dt-ai-note">
+                    <strong>双引擎解析：内置免费中文规则 + 可选大模型 AI 增强</strong>
+                    <p>下方留空时自动使用内置本地中文自然语言解析器（0 费用离线可用）；填入任意 OpenAI 兼容接口（如 DeepSeek / 通义千问 / Gemini）后自动切换为 AI 满血拆解。</p>
+                  </div>
+                  <label class="field-block">
+                    <span class="lbl">AI API Base URL（可选）</span>
+                    <input type="text" id="admin-ai-base" class="field mono-field" placeholder="例如：https://api.deepseek.com/v1" />
+                  </label>
+                  <div class="field-grid-2">
+                    <label class="field-block">
+                      <span class="lbl">模型名称（可选）</span>
+                      <input type="text" id="admin-ai-model" class="field mono-field" placeholder="例如：deepseek-chat / qwen-plus" />
+                    </label>
+                    <label class="field-block">
+                      <span class="lbl">API Key（可选 · 仅存于本地库）</span>
+                      <input type="password" id="admin-ai-key" class="field mono-field" placeholder="留空则使用本地规则引擎" />
+                    </label>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+                    <button type="submit" class="btn-arch solid">保存钉钉与 AI 配置</button>
+                    <button type="button" id="admin-open-dt-modal" class="btn-arch quiet">打开收录台与日志 →</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ==================== REALM II: 资料集合库 (Independent Top-Level Realm!) ==================== -->
+      <div id="realm-archive" class="realm-container hidden">
+
+        <!-- Archive Sub-View 01: 展厅书脊 -->
+        <section id="arch-view-spines" class="lens-view">
+          <div class="canvas-wrap">
+            <header class="lens-head">
+              <div>
+                <div class="lbl signal-ink">II · 01 / ARCHIVE GALLERY · PHASE II CONCEPT</div>
+                <div class="lens-title-row">
+                  <h1>藏品，尚在装订。</h1>
+                  <span class="lens-sub">与 DDL 专区完全独立的第二个顶层大类 · 悬停或点击任意书脊展开规划馆藏</span>
+                </div>
+              </div>
+              <div class="archive-stamp">
+                <span class="lbl signal-ink">二期规划 · 概念展厅</span>
+                <div class="mono-xs" style="margin-top:4px;color:var(--ink-2)">本期暂不开放文件上传</div>
+              </div>
+            </header>
+
+            <div id="archive-spines" class="archive-spines"></div>
+          </div>
+        </section>
+
+        <!-- Archive Sub-View 02: 科目抽屉 -->
+        <section id="arch-view-channels" class="lens-view hidden">
+          <div class="canvas-wrap">
+            <header class="lens-head">
+              <div>
+                <div class="lbl accent-ink">II · 02 / SUBJECT DRAWERS · SYNCED WITH DDL CHANNELS</div>
+                <div class="lens-title-row">
+                  <h1>科目资料抽屉</h1>
+                  <span class="lens-sub">与 DDL 专区的科目频道实时同构：订阅哪些科目，二期就自动挂载对应资料柜</span>
+                </div>
+              </div>
+            </header>
+            <div id="archive-channel-drawers" class="arch-drawer-grid"></div>
+          </div>
+        </section>
+
+        <!-- Archive Sub-View 03: 建造路线 -->
+        <section id="arch-view-roadmap" class="lens-view hidden">
+          <div class="canvas-wrap">
+            <header class="lens-head">
+              <div>
+                <div class="lbl">II · 03 / CONSTRUCTION ROADMAP</div>
+                <div class="lens-title-row">
+                  <h1>资料库建造路线</h1>
+                  <span class="lens-sub">从 DDL 协同走向「DDL × 资料双向挂接」的完整班级知识库</span>
+                </div>
+              </div>
+            </header>
+
+            <div class="archive-principles">
+              <div class="arch-prin-col">
+                <div class="lbl">原则 01</div>
+                <h3>与科目频道同构</h3>
+                <p>资料库沿用 DDL 专区的全部科目频道。你订阅了 AP 微积分与美本申请，打开资料库就直达对应真题与文书抽屉。</p>
+              </div>
+              <div class="arch-prin-col">
+                <div class="lbl">原则 02</div>
+                <h3>与 DDL 双向挂接</h3>
+                <p>每份 PDF 试卷、Brag Sheet 模板或作业规范都能直接挂接在具体 DDL 上；点开待办详情，所需材料已在手边。</p>
+              </div>
+              <div class="arch-prin-col">
+                <div class="lbl">原则 03</div>
+                <h3>署名与版本留痕</h3>
+                <p>每次上传补充笔记与错题都自动保留署名和修订版本，班委可置顶精品、归档旧稿，绝不覆盖同学贡献。</p>
+              </div>
+            </div>
+
+            <div class="archive-roadmap">
+              <div class="lbl" id="archive-roadmap-title" style="margin-bottom:26px">冠军班 · 三期演进规划</div>
+              <div class="roadmap-track">
+                <div class="roadmap-line"></div>
+                <div class="roadmap-step">
+                  <i class="dia solid signal-ink"></i>
+                  <div class="lbl" style="margin-top:14px">一期 · 已交付</div>
+                  <h4>DDL 协同专区</h4>
+                  <p>刻线待办、引力时间地平线、十字象限、公共广场、流式拖拽日历与单任务隐私隔离。</p>
+                </div>
+                <div class="roadmap-step">
+                  <i class="dia paper-fill"></i>
+                  <div class="lbl" style="margin-top:14px">二期 · 装订中</div>
+                  <h4>资料集合库</h4>
+                  <p>多格式网盘式归档、按科目频道分柜、与具体 DDL 双向关联挂接。</p>
+                </div>
+                <div class="roadmap-step">
+                  <i class="dia paper-fill"></i>
+                  <div class="lbl" style="margin-top:14px">三期 · 规划中</div>
+                  <h4>全文检索与协作批注</h4>
+                  <p>PDF/文档跨科目全文检索、文书互评旁批与考前一键打包复习包。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Contextual Bottom Floating Vernier Dock #1: ONLY DDL 专区 items! -->
+    <nav id="dock-ddl" class="vernier-dock" aria-label="DDL 专区子视图">
+      <button type="button" class="vd-btn active" data-ddl-lens="todo" title="刻线待办 · 快捷键 1">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2.5 5h15M2.5 10h15M2.5 15h10"/></svg>
+        <span class="vd-no">01</span><span>刻线待办</span>
+      </button>
+      <button type="button" class="vd-btn" data-ddl-lens="quad" title="十字象限 · 快捷键 2">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M10 2v16M2 10h16"/><rect x="13" y="4" width="3" height="3" fill="currentColor" stroke="none"/></svg>
+        <span class="vd-no">02</span><span>十字象限</span>
+      </button>
+      <button type="button" class="vd-btn" data-ddl-lens="plaza" title="公共广场 · 快捷键 3">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><polygon points="10,2.5 17.5,7.5 2.5,7.5"/><path d="M4.5 7.5v8M10 7.5v8M15.5 7.5v8M2.5 16.5h15"/></svg>
+        <span class="vd-no">03</span><span>公共广场</span>
+        <span id="dock-pending-badge" class="vd-badge hidden">0</span>
+      </button>
+      <button type="button" class="vd-btn" data-ddl-lens="cal" title="流式日历 · 快捷键 4">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="2.5" y="4" width="15" height="13.5"/><path d="M2.5 8.5h15M6.5 2v3.5M13.5 2v3.5"/></svg>
+        <span class="vd-no">04</span><span>流式日历</span>
+      </button>
+      <button type="button" id="dock-admin-btn" class="vd-btn hidden" data-ddl-lens="admin" title="班委中枢 · 快捷键 5">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M3 6h14M3 14h14"/><rect x="6" y="4" width="3" height="4" fill="currentColor" stroke="none"/><rect x="11" y="12" width="3" height="4" fill="currentColor" stroke="none"/></svg>
+        <span class="vd-no">05</span><span>班委中枢</span>
+      </button>
+      <button type="button" id="dock-new-btn" class="vd-add" title="新建任务 / 提议公共 DDL · 快捷键 N">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
+        <span>录入</span>
+      </button>
+    </nav>
+
+    <!-- Contextual Bottom Floating Vernier Dock #2: ONLY 资料集合库 items! -->
+    <nav id="dock-archive" class="vernier-dock hidden" aria-label="资料集合库子视图">
+      <button type="button" class="vd-btn active" data-arch-lens="spines">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 3v14M8 5v12M12 4v13M15 6l2 11M2 17h16"/></svg>
+        <span class="vd-no">01</span><span>展厅书脊</span>
+      </button>
+      <button type="button" class="vd-btn" data-arch-lens="channels">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="3" y="3" width="6" height="6"/><rect x="11" y="3" width="6" height="6"/><rect x="3" y="11" width="6" height="6"/><rect x="11" y="11" width="6" height="6"/></svg>
+        <span class="vd-no">02</span><span>科目抽屉</span>
+      </button>
+      <button type="button" class="vd-btn" data-arch-lens="roadmap">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M3 10h14"/><rect x="3" y="8" width="4" height="4" fill="currentColor" stroke="none"/><rect x="13" y="8" width="4" height="4"/></svg>
+        <span class="vd-no">03</span><span>建造路线</span>
+      </button>
+      <button type="button" id="dock-back-ddl-btn" class="vd-add">
+        <span>返回 DDL →</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== 3. CLEAN LIGHT ARCHITECTURAL TASK DETAIL FOLIO ==================== -->
+  <div id="detail-overlay" class="folio-overlay hidden">
+    <div id="detail-backdrop" class="folio-backdrop"></div>
+    <article id="detail-folio" class="detail-folio" role="dialog" aria-modal="true" aria-label="任务详情档案卷"></article>
+  </div>
+
+  <!-- ==================== 4. TASK COMPOSER SHEET ==================== -->
+  <div id="composer-overlay" class="modal-overlay hidden">
+    <div id="composer-backdrop" class="folio-backdrop"></div>
+    <div class="composer-sheet" role="dialog" aria-modal="true" aria-label="编辑或新建任务">
+      <header class="composer-head">
+        <div>
+          <div id="composer-eyebrow" class="lbl signal-ink">NEW DEADLINE</div>
+          <h2 id="composer-title">新建任务</h2>
+        </div>
+        <button type="button" id="composer-close-btn" class="sq-btn" aria-label="关闭">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"/></svg>
+        </button>
+      </header>
+      <form id="composer-form" class="composer-body">
+        <input type="hidden" id="comp-edit-id" />
+        <input type="hidden" id="comp-edit-kind" />
+
+        <div id="comp-scope-wrap" class="comp-scope-row">
+          <button type="button" class="comp-scope-btn active" data-comp-scope="personal">
+            <i class="dia solid sq"></i>
+            <div>
+              <strong>个人任务</strong>
+              <small>仅写入我的时间线，可单独开启隐私模式</small>
+            </div>
+          </button>
+          <button type="button" class="comp-scope-btn" data-comp-scope="class">
+            <i class="dia solid"></i>
+            <div>
+              <strong id="comp-class-scope-title">提议班级公共 DDL</strong>
+              <small id="comp-class-scope-sub">提交给班委审核后同步全班</small>
+            </div>
+          </button>
+        </div>
+
+        <div class="field-block">
+          <span class="lbl">时间形态（班级公共与个人任务均可自由选择）</span>
+          <div id="comp-timekind-row" class="comp-timekind-row">
+            <button type="button" class="comp-tk-btn active" data-comp-timekind="ddl">
+              <span class="tk-glyph tk-glyph-ddl"><i></i><b></b></span>
+              <div>
+                <strong>DDL 截止刻线</strong>
+                <small>单时间点 · 日历中以横贯红线与标签呈现（如交作业、推荐信截止）</small>
+              </div>
+            </button>
+            <button type="button" class="comp-tk-btn" data-comp-timekind="range">
+              <span class="tk-glyph tk-glyph-range"></span>
+              <div>
+                <strong>时间区间块</strong>
+                <small>起止时间段 · 日历中以可拖拽缩放的实心块呈现（如晚自习、模考、会议）</small>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <label class="field-block">
+          <span class="lbl">任务标题 *</span>
+          <input type="text" id="comp-title" class="field field-title" placeholder="例如：推荐信初稿提交 / 晚自习 AP 微积分刷题" required />
+        </label>
+
+        <div id="comp-time-grid" class="field-grid-2">
+          <label id="comp-start-wrap" class="field-block hidden">
+            <span class="lbl">开始时间 *</span>
+            <input type="datetime-local" id="comp-start" class="field mono-field" />
+          </label>
+          <label id="comp-due-wrap" class="field-block span-full">
+            <span id="comp-due-label" class="lbl">截止时间（DDL 刻线时刻）*</span>
+            <input type="datetime-local" id="comp-due" class="field mono-field" required />
+          </label>
+        </div>
+
+        <div id="comp-time-presets" class="quick-time-row"></div>
+
+        <div class="field-block">
+          <span class="lbl">科目频道</span>
+          <div id="comp-channel-chips" class="chip-strip"></div>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field-block">
+            <span class="lbl">重要等级</span>
+            <div class="seg-mini full" id="comp-prio-seg">
+              <button type="button" class="seg-mini-btn prio-opt-high" data-comp-prio="high">高重要</button>
+              <button type="button" class="seg-mini-btn prio-opt-medium active" data-comp-prio="medium">中重要</button>
+              <button type="button" class="seg-mini-btn prio-opt-low" data-comp-prio="low">低重要</button>
+            </div>
+          </div>
+          <label class="field-block">
+            <span class="lbl">标签（逗号/空格分隔）</span>
+            <input type="text" id="comp-tags" class="field" placeholder="如：作业, 模考, 文书" />
+          </label>
+        </div>
+        <div id="comp-quick-tags" class="quick-tag-row"></div>
+
+        <div id="comp-privacy-box" class="comp-privacy-row hatch">
+          <div class="comp-privacy-copy">
+            <strong>隐私模式（防窥隔离）</strong>
+            <small>开启后你自己照常可见，但班委查看你的进度时完全不可见。</small>
+          </div>
+          <button type="button" id="comp-privacy-toggle" class="rect-toggle" role="switch" aria-checked="false" aria-label="开启隐私模式"><span></span></button>
+        </div>
+
+        <label class="field-block">
+          <span class="lbl">任务说明 / 要求（列表页默认隐藏，点开详情可见）</span>
+          <textarea id="comp-desc" class="field" rows="3" placeholder="写明提交要求、范围、字数或注意事项…"></textarea>
+        </label>
+
+        <label class="field-block" id="comp-note-wrap">
+          <span class="lbl">私人备注（仅自己可见，他人与班委均不可见）</span>
+          <textarea id="comp-note" class="field ruled-sm" rows="2" placeholder="只写给自己的进度提醒或私密备忘…"></textarea>
+        </label>
+
+        <footer class="composer-foot">
+          <button type="button" id="composer-cancel-btn" class="btn-arch quiet">取消</button>
+          <button type="submit" id="composer-submit-btn" class="btn-arch solid">确认写入时间线</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 5. COMMAND PALETTE (⌘K / /) ==================== -->
+  <div id="palette-overlay" class="palette-overlay hidden">
+    <div id="palette-backdrop" class="folio-backdrop"></div>
+    <div class="palette-box" role="dialog" aria-modal="true" aria-label="指令检索">
+      <div class="palette-input-row">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M3 3h10v10H3zM13 13l5 5"/></svg>
+        <input type="text" id="palette-input" class="palette-input" placeholder="检索任务、#标签、科目频道，或输入跳转目标…" />
+        <span class="lbl">ESC</span>
+      </div>
+      <ul id="palette-results" class="palette-list"></ul>
+    </div>
+  </div>
+
+  <!-- ==================== 6. ADMIN MEMBER PROGRESS FOLIO ==================== -->
+  <div id="member-overlay" class="folio-overlay hidden">
+    <div id="member-backdrop" class="folio-backdrop"></div>
+    <article class="member-folio" role="dialog" aria-modal="true" aria-label="成员任务进度">
+      <header class="composer-head">
+        <div>
+          <div class="lbl signal-ink">MEMBER PROGRESS · PRIVACY FILTERED</div>
+          <h2 id="member-folio-title">成员任务进度</h2>
+        </div>
+        <button type="button" id="member-close-btn" class="sq-btn" aria-label="关闭">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"/></svg>
+        </button>
+      </header>
+      <div id="member-folio-body" class="member-folio-body"></div>
+    </article>
+  </div>
+
+  <!-- ==================== 7. DINGTALK SMART INGESTION & LOGS MODAL ==================== -->
+  <div id="dingtalk-overlay" class="modal-overlay hidden">
+    <div id="dingtalk-backdrop" class="folio-backdrop"></div>
+    <div class="composer-sheet dt-modal-sheet" role="dialog" aria-modal="true" aria-label="钉钉群 DDL 智能收录台">
+      <header class="composer-head">
+        <div>
+          <div class="lbl signal-ink">DINGTALK SMART INGEST · 自动识别 DDL 与时间区间</div>
+          <h2>钉钉群消息智能收录</h2>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="seg-mini" id="dt-modal-tabs">
+            <button type="button" class="seg-mini-btn active" data-dt-tab="parse">智能提取</button>
+            <button type="button" class="seg-mini-btn" data-dt-tab="logs">收录日志</button>
+          </div>
+          <button type="button" id="dingtalk-close-btn" class="sq-btn" aria-label="关闭">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Tab 1: Paste & Parse -->
+      <div id="dt-pane-parse" class="composer-body">
+        <div class="field-block">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <span class="lbl">粘贴钉钉群聊天记录（老师或任何同学发的消息均可，闲聊自动过滤）</span>
+            <button type="button" id="dt-fill-sample-btn" class="lbl text-hover-btn" style="text-decoration:underline">填入示例钉钉消息</button>
+          </div>
+          <textarea id="dt-raw-input" class="folio-desc-textarea" rows="5" placeholder="例如：&#10;王老师 14:20&#10;各位同学，本周日晚上10点前务必把 AP 微积分 BC 模拟卷拍照上传到钉钉作业区！&#10;张同学 14:21&#10;收到&#10;李同学 14:23&#10;提醒大家明天下午2点到4点半在302教室有英语文学小组排练，记得带剧本。"></textarea>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <button type="button" id="dt-parse-btn" class="btn-arch solid">智能识别提取 DDL / 区间</button>
+          <span id="dt-parse-meta" class="mono-xs" style="color:var(--ink-3)">支持自动识别相对日期、起止区间、科目频道与疑似重复任务</span>
+        </div>
+
+        <div id="dt-preview-wrap" class="dt-preview-wrap hidden">
+          <div class="dt-preview-head">
+            <span id="dt-preview-summary" class="lbl">已识别 0 条任务（可逐条勾选与微调）</span>
+            <span id="dt-engine-badge" class="lbl">LOCAL-RULES</span>
+          </div>
+          <div id="dt-preview-list" class="dt-preview-list"></div>
+          <footer class="composer-foot" style="margin-top:8px">
+            <span id="dt-commit-hint" class="mono-xs" style="margin-right:auto;color:var(--ink-3)">老师与同学收录均直接同步全班时间线</span>
+            <button type="button" id="dt-commit-btn" class="btn-arch solid">确认一键收录</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- Tab 2: Ingestion Logs -->
+      <div id="dt-pane-logs" class="composer-body hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="lbl">最近 20 条钉钉自动收录与解析记录</span>
+          <button type="button" id="dt-refresh-logs-btn" class="btn-arch quiet sm">刷新日志</button>
+        </div>
+        <div id="dt-logs-list" class="dt-logs-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 8. INTERACTIVE SPOTLIGHT ONBOARDING TOUR ==================== -->
+  <div id="tour-layer" class="tour-layer hidden" role="dialog" aria-modal="true" aria-label="新手功能导览">
+    <div id="tour-click-shield" class="tour-click-shield"></div>
+    <div id="tour-spotlight" class="tour-spotlight">
+      <i class="ts-corner tl"></i><i class="ts-corner tr"></i><i class="ts-corner bl"></i><i class="ts-corner br"></i>
+    </div>
+    <svg id="tour-arrow-svg" class="tour-arrow-svg" aria-hidden="true">
+      <defs>
+        <marker id="tour-arrowhead" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+          <path d="M1 1.5 L8.5 5 L1 8.5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
+        </marker>
+      </defs>
+      <path id="tour-arrow-glow" class="tour-arrow-glow" d="" />
+      <path id="tour-arrow-path" class="tour-arrow-path" d="" marker-end="url(#tour-arrowhead)" />
+      <rect id="tour-arrow-origin" class="tour-arrow-origin" x="-20" y="-20" width="6" height="6" />
+    </svg>
+    <article id="tour-card" class="tour-card">
+      <header class="tour-card-head">
+        <span id="tour-step-lbl" class="lbl signal-ink">GUIDE · 01 / 08</span>
+        <button type="button" id="tour-skip-btn" class="tour-skip-btn">跳过引导</button>
+      </header>
+      <div id="tour-prog-ticks" class="tour-prog-ticks"></div>
+      <h3 id="tour-title" class="tour-title"></h3>
+      <p id="tour-desc" class="tour-desc"></p>
+      <div id="tour-tip" class="tour-tip hidden"></div>
+      <footer class="tour-card-foot">
+        <button type="button" id="tour-prev-btn" class="btn-arch quiet sm">← 上一步</button>
+        <button type="button" id="tour-next-btn" class="btn-arch solid sm">下一步 →</button>
+      </footer>
+    </article>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
