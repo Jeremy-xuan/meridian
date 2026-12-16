@@ -52,6 +52,182 @@ class LocalModeTest(unittest.TestCase):
         me = json.loads(self.request("GET", "/api/auth/me", headers={"Cookie": cookie})[2])
         self.assertFalse(me["sso_mode"])
 
+    def test_teacher_role_progress_and_multi_committee(self):
+        origin = {"Origin": f"http://127.0.0.1:{self.port}"}
+        st, set_t, raw_t = self.request("POST", "/api/auth/login", {"username": "teacher", "password": "teacher123"}, origin)
+        self.assertEqual(st, 200)
+        t_cookie = set_t.split(";")[0]
+        self.assertEqual(json.loads(raw_t)["user"]["role"], "teacher")
+
+        # Teacher can directly publish class tasks & personal memos, and sees done/todo member rosters
+        st, _, ct_raw = self.request(
+            "POST",
+            "/api/class-tasks",
+            {"title": "老师布置：AP 考前模考", "due_at": "2026-12-25T20:00", "channel": "AP微积分BC"},
+            {**origin, "Cookie": t_cookie},
+        )
+        self.assertEqual(st, 201)
+        ct = json.loads(ct_raw)
+        self.assertEqual(ct["approval_status"], "approved")
+
+        t_tasks = json.loads(self.request("GET", "/api/tasks/my", headers={"Cookie": t_cookie})[2])
+        target_ct = next(x for x in t_tasks["class_tasks"] if x["id"] == ct["id"])
+        self.assertIn("todo_members", target_ct)
+        self.assertIn("done_members", target_ct)
+        self.assertEqual(target_ct["creator_role"], "teacher")
+        self.assertTrue(len(t_tasks["personal_tasks"]) >= 1)
+
+        # Ordinary student does NOT receive todo_members/done_members roster
+        st_s, set_s, _ = self.request("POST", "/api/auth/login", {"username": "student", "password": "123456"}, origin)
+        self.assertEqual(st_s, 200)
+        s_cookie = set_s.split(";")[0]
+        s_tasks = json.loads(self.request("GET", "/api/tasks/my", headers={"Cookie": s_cookie})[2])
+        s_ct = next(x for x in s_tasks["class_tasks"] if x["id"] == ct["id"])
+        self.assertNotIn("todo_members", s_ct)
+
+        # Multi-committee: promote wang to admin while keeping admin
+        st_adm, set_adm, _ = self.request("POST", "/api/auth/login", {"username": "admin", "password": "admin123"}, origin)
+        self.assertEqual(st_adm, 200)
+        adm_cookie = set_adm.split(";")[0]
+        settings_data = json.loads(self.request("GET", "/api/admin/settings", headers={"Cookie": adm_cookie})[2])
+        wang = next(m for m in settings_data["members"] if m["username"] == "wang")
+        st_role, _, _ = self.request(
+            "PATCH",
+            f"/api/admin/users/{wang['id']}/role",
+            {"role": "admin"},
+            {**origin, "Cookie": adm_cookie},
+        )
+        self.assertEqual(st_role, 200)
+        settings_after = json.loads(self.request("GET", "/api/admin/settings", headers={"Cookie": t_cookie})[2])
+        admin_roles = [m for m in settings_after["members"] if m["role"] == "admin"]
+        self.assertGreaterEqual(len(admin_roles), 2)
+
+        # Teacher has archive library creation privileges too
+        st_sh, _, sh_raw = self.request(
+            "POST",
+            "/api/archive/shelves",
+            {"name": "教师精品讲义", "en_label": "FACULTY"},
+            {**origin, "Cookie": t_cookie},
+        )
+        self.assertEqual(st_sh, 201)
+        self.assertEqual(json.loads(sh_raw)["approval_status"], "approved")
+
+    def test_project_lead_scoped_permissions(self):
+        origin = {"Origin": f"http://127.0.0.1:{self.port}"}
+        st_adm, set_adm, _ = self.request("POST", "/api/auth/login", {"username": "admin", "password": "admin123"}, origin)
+        self.assertEqual(st_adm, 200)
+        adm_cookie = set_adm.split(";")[0]
+
+        settings_data = json.loads(self.request("GET", "/api/admin/settings", headers={"Cookie": adm_cookie})[2])
+        li = next(m for m in settings_data["members"] if m["username"] == "li")
+
+        # Main committee appoints li as project lead for AP物理C ONLY
+        st_set, _, _ = self.request(
+            "PATCH",
+            f"/api/admin/users/{li['id']}/role",
+            {"role": "lead", "managed_channels": ["AP物理C"]},
+            {**origin, "Cookie": adm_cookie},
+        )
+        self.assertEqual(st_set, 200)
+
+        st_li, set_li, raw_li = self.request("POST", "/api/auth/login", {"username": "li", "password": "123456"}, origin)
+        self.assertEqual(st_li, 200)
+        li_user = json.loads(raw_li)["user"]
+        self.assertEqual(li_user["role"], "lead")
+        self.assertEqual(li_user["managed_channels"], ["AP物理C"])
+        li_cookie = set_li.split(";")[0]
+
+        # 1. Lead can directly publish & edit AP物理C class DDL, while 英语文学 stays pending & locked
+        st_phys, _, phys_raw = self.request(
+            "POST",
+            "/api/class-tasks",
+            {"title": "物理实验加测安排", "due_at": "2026-12-26T21:00", "channel": "AP物理C"},
+            {**origin, "Cookie": li_cookie},
+        )
+        self.assertEqual(st_phys, 201)
+        phys_task = json.loads(phys_raw)
+        self.assertEqual(phys_task["approval_status"], "approved")
+
+        st_eng, _, eng_raw = self.request(
+            "POST",
+            "/api/class-tasks",
+            {"title": "非负责科目提议", "due_at": "2026-12-26T21:00", "channel": "英语文学"},
+            {**origin, "Cookie": li_cookie},
+        )
+        self.assertEqual(st_eng, 201)
+        self.assertEqual(json.loads(eng_raw)["approval_status"], "pending")
+
+        # Admin creates an approved 英语文学 task; lead CANNOT edit or delete it (403)
+        _, _, adm_eng_raw = self.request(
+            "POST",
+            "/api/class-tasks",
+            {"title": "英语文学正式任务", "due_at": "2026-12-27T21:00", "channel": "英语文学"},
+            {**origin, "Cookie": adm_cookie},
+        )
+        adm_eng_id = json.loads(adm_eng_raw)["id"]
+        self.assertEqual(
+            self.request("PATCH", f"/api/class-tasks/{adm_eng_id}", {"title": "越权修改"}, {**origin, "Cookie": li_cookie})[0],
+            403,
+        )
+        self.assertEqual(
+            self.request("DELETE", f"/api/class-tasks/{adm_eng_id}", headers={**origin, "Cookie": li_cookie})[0],
+            403,
+        )
+        # Lead CAN edit their own project task
+        self.assertEqual(
+            self.request("PATCH", f"/api/class-tasks/{phys_task['id']}", {"title": "物理实验加测安排（已更新）"}, {**origin, "Cookie": li_cookie})[0],
+            200,
+        )
+
+        # 2. Lead CANNOT modify global settings, member roles, or directly activate archive libraries
+        self.assertEqual(
+            self.request("PATCH", "/api/admin/settings", {"class_name": "篡改"}, {**origin, "Cookie": li_cookie})[0],
+            403,
+        )
+        st_lsh, _, lsh_raw = self.request(
+            "POST",
+            "/api/archive/shelves",
+            {"name": "负责人申请新库", "en_label": "REQ"},
+            {**origin, "Cookie": li_cookie},
+        )
+        self.assertEqual(st_lsh, 201)
+        self.assertEqual(json.loads(lsh_raw)["approval_status"], "pending")
+
+        # 3. Lead CAN pin AP物理C archive items, CANNOT pin 英语文学 archive items
+        st_ap, _, ap_arch = self.request(
+            "POST",
+            "/api/archive",
+            {
+                "title": "AP 物理C 考点汇总",
+                "shelf": "AP学习",
+                "channel": "AP物理C",
+                "item_type": "note",
+                "scope": "class",
+                "body_md": "物理重点整理",
+            },
+            {**origin, "Cookie": adm_cookie},
+        )
+        self.assertEqual(st_ap, 201)
+        ap_id = json.loads(ap_arch)["id"]
+        self.assertEqual(self.request("PATCH", f"/api/archive/{ap_id}", {"is_pinned": True}, {**origin, "Cookie": li_cookie})[0], 200)
+
+        st_en, _, en_arch = self.request(
+            "POST",
+            "/api/archive",
+            {
+                "title": "英语文学参考资料",
+                "shelf": "AP学习",
+                "channel": "英语文学",
+                "item_type": "note",
+                "scope": "class",
+                "body_md": "文学笔记",
+            },
+            {**origin, "Cookie": adm_cookie},
+        )
+        self.assertEqual(st_en, 201)
+        en_id = json.loads(en_arch)["id"]
+        self.assertEqual(self.request("PATCH", f"/api/archive/{en_id}", {"is_pinned": True}, {**origin, "Cookie": li_cookie})[0], 403)
+
 
 if __name__ == "__main__":
     unittest.main()

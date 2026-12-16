@@ -10,6 +10,15 @@
   const CAL_HOUR_H = 52;
   const CAL_SNAP = 15;
 
+  const isStaff = (u = state.user) => u?.role === 'admin' || u?.role === 'teacher';
+  const isTeacher = (u = state.user) => u?.role === 'teacher';
+  const isLead = (u = state.user) => u?.role === 'lead';
+  const managedChannels = (u = state.user) => new Set(isLead(u) ? u?.managed_channels || [] : []);
+  const canManageChannel = (ch, u = state.user) => isStaff(u) || (isLead(u) && managedChannels(u).has(ch));
+  const roleLabel = (role) => ({ teacher: '老师', admin: '主班委', lead: '项目负责人', member: '同学' }[role] || '同学');
+  const effectiveTaskStatus = (t) =>
+    isTeacher() && t?.kind === 'class' ? ((t.todo_members || []).length > 0 || (t.done_members || []).length === 0 ? 'todo' : 'done') : t.status;
+
   const SVG = {
     check: `<svg viewBox="0 0 20 20" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"><path d="M4 10.5l4 4 8-9"/></svg>`,
     lock: `<svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 9h12v8H4zM7 9V4h6v5M10 12v2"/></svg>`,
@@ -21,39 +30,6 @@
     trash: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11"/></svg>`,
   };
 
-  const ARCHIVE_SHELVES = [
-    {
-      k: 'A', cn: '真题与评分细则', en: 'PAST PAPERS', ch: 'AP CALC · PHYS · CHEM', n: '约 140 份',
-      desc: '按科目频道归档的 AP 历年 FRQ、官方评分细则与高分样卷。每一份都可以直接挂接在具体 DDL 上，复习时不必再翻群文件。',
-      items: ['2019–2025 FRQ 合集', 'Scoring Guidelines 对照', '同学互评样卷'],
-    },
-    {
-      k: 'B', cn: '文书样本柜', en: 'ESSAYS', ch: '美本申请', n: '约 60 篇',
-      desc: '学长学姐自愿捐赠的主文书、Why Us 与 PIQ，附升学指导旁批。默认匿名，可按院校与题目检索。',
-      items: ['Common App 主文书', 'Why Us · 按学校归档', 'UC PIQ 四篇组合'],
-    },
-    {
-      k: 'C', cn: '推荐信工具箱', en: 'RECOMMENDATIONS', ch: '全体通用', n: '12 件模板',
-      desc: 'Brag Sheet 模板、邀请老师的邮件范式、跟进与致谢的时间节点，一次备齐。',
-      items: ['Brag Sheet 中英模板', '邀请 / 跟进 / 致谢邮件', '推荐人状态核对表'],
-    },
-    {
-      k: 'D', cn: '课堂笔记与错题', en: 'NOTES', ch: '全部科目频道', n: '持续生长',
-      desc: '每个科目频道对应一格抽屉：课堂笔记、单元思维导图、公共错题本。支持署名与修订版本。',
-      items: ['单元笔记 · 版本留痕', '公共错题本', '考前一页纸'],
-    },
-    {
-      k: 'E', cn: '标化备考', en: 'TEST PREP', ch: '标化备考', n: '约 35 套',
-      desc: 'SAT / 托福词表、模考卷与口语素材，配合报名与送分 DDL 一起出现。',
-      items: ['SAT 模考卷与解析', '托福口语 / 写作素材', '送分流程图'],
-    },
-    {
-      k: 'F', cn: '申请时间线模板', en: 'TIMELINES', ch: '美本申请', n: '6 条模板',
-      desc: 'ED / EA / RD / UC 各轮次的节点表。一键导入，即可在你的待办里生成一整串个人 DDL。',
-      items: ['ED · EA 倒排表', 'RD 冲刺 30 天', '助学金材料清单'],
-    },
-  ];
-
   const state = {
     user: null,
     className: '冠军班',
@@ -63,13 +39,47 @@
     myPersonalTasks: [],
     allClassTasks: [],
     pendingCount: 0,
+    adminMembers: [],
 
     theme: localStorage.getItem('meridian_theme') || 'day',
 
     // Top-level separated realms + contextual sub-lenses
     realm: 'ddl', // 'ddl' | 'archive'
     ddlLens: 'todo', // 'todo' | 'quad' | 'plaza' | 'cal' | 'admin'
-    archLens: 'spines', // 'spines' | 'channels' | 'roadmap'
+    archLens: 'spines', // 'spines' | 'channels' | 'vault'
+
+    // Phase II Archive
+    archiveItems: [],
+    archiveFolders: [],
+    archiveShelves: [],
+    archivePendingCount: 0,
+    archivePendingShelvesCount: 0,
+    archiveAutoApprove: true,
+    archiveMaxUploadMb: 25,
+    archFilterShelfId: 'all',
+    archFilterType: 'all',
+    archFilterSubOnly: true,
+    archFilterQuery: '',
+    archActiveClassFolderId: null,
+    archBrowseMode: localStorage.getItem('meridian_arch_browse_mode') === 'ledger' ? 'ledger' : 'spines', // 'spines' | 'ledger'
+    archActivePrivFolderId: null,
+    archPrivBrowseMode: localStorage.getItem('meridian_arch_priv_browse_mode') === 'ledger' ? 'ledger' : 'spines',
+    archFolderScope: 'class',
+    archFolderShelfId: null,
+    archDetailId: null,
+    archConfirmDelete: false,
+    archVersionMode: false,
+    archCompScope: 'class',
+    archCompType: 'file',
+    archCompShelfId: null,
+    archCompChannel: '全体通用',
+    archCompFolderId: '',
+    archCompLinkedTasks: [],
+    archUploadedFile: null,
+    archUploading: false,
+
+    // DDL Composer linked materials
+    compLinkedMaterials: [],
 
     // Todo Horizon filters
     showHorizon: window.innerWidth > 780, // 手机上默认收起刻线轨迹，先让待办列表露出来
@@ -80,6 +90,7 @@
     fSubOnly: true,
     fSort: 'smart',
     fQuery: '',
+    teacherOpenProgress: new Set(),
 
     // Quadrant
     quadSubOnly: true,
@@ -94,7 +105,7 @@
     hasScrolledGrid: false,
 
     // Archive active spine
-    archiveActive: 1,
+    archiveActive: 0,
 
     // Detail Folio
     detailRef: null,
@@ -375,10 +386,11 @@
   // ==================== DATA LOADING ====================
 
   async function refreshAllData() {
-    const [myRes, classRes, meRes] = await Promise.all([
+    const [myRes, classRes, meRes, archRes] = await Promise.all([
       api('/api/tasks/my'),
       api('/api/class-tasks'),
       api('/api/auth/me'),
+      api('/api/archive').catch(() => ({ items: [], folders: [], shelves: [], pending_count: 0, pending_shelves_count: 0, auto_approve: true, max_upload_mb: 25 })),
     ]);
     if (meRes.user) {
       state.user = meRes.user;
@@ -390,38 +402,109 @@
     state.myPersonalTasks = myRes.personal_tasks || [];
     state.allClassTasks = classRes.tasks || [];
     state.pendingCount = state.allClassTasks.filter((t) => t.approval_status === 'pending').length;
+    state.archiveItems = archRes.items || [];
+    state.archiveFolders = archRes.folders || [];
+    state.archiveShelves = archRes.shelves || [];
+    state.archivePendingCount = archRes.pending_count || 0;
+    state.archivePendingShelvesCount = archRes.pending_shelves_count || 0;
+    state.archiveAutoApprove = archRes.auto_approve !== undefined ? Boolean(archRes.auto_approve) : true;
+    state.archiveMaxUploadMb = archRes.max_upload_mb || 25;
 
     syncIdentityUI();
     renderActiveScreen();
     if (state.detailRef) renderDetailFolio();
+    if (state.archDetailId) renderArchiveDetailFolio();
   }
 
   function syncIdentityUI() {
     if (!state.user) return;
     const u = state.user;
-    const isAdmin = u.role === 'admin';
+    const isAdmin = isStaff(u);
+    const teacherMode = isTeacher(u);
+    const leadMode = isLead(u);
+    const leadChs = u.managed_channels || [];
     document.title = `MERIDIAN · ${state.className} DDL 与资料工作台`;
     $('#nav-class-name').textContent = state.className;
     $('#stamp-name').textContent = u.display_name;
-    $('#stamp-role').textContent = isAdmin ? '班委' : '同学';
+    const stampRoleEl = $('#stamp-role');
+    stampRoleEl.textContent = roleLabel(u.role);
+    stampRoleEl.style.background = teacherMode ? 'var(--signal)' : leadMode ? 'var(--bronze, #7a6244)' : '';
+    stampRoleEl.style.color = teacherMode || leadMode ? '#fff' : '';
     $('#pop-display-name').textContent = u.display_name;
-    $('#pop-meta').innerHTML = `${isAdmin ? '班委管理员' : '普通同学'} · @${esc(u.username)}<br/>${esc(state.className)} · ${state.memberCount || '—'} 人`;
+    const popRoleStr =
+      u.role === 'teacher'
+        ? '教务老师'
+        : u.role === 'admin'
+          ? '主班委'
+          : u.role === 'lead'
+            ? `项目负责人（${leadChs.length ? leadChs.join('、') : '待分配频道'}）`
+            : '普通同学';
+    $('#pop-meta').innerHTML = `${popRoleStr} · @${esc(u.username)}<br/>${esc(state.className)} · ${state.memberCount || '—'} 人`;
+
+    if ($('#dock-ddl-todo-lbl')) $('#dock-ddl-todo-lbl').textContent = teacherMode ? '教务总览' : '刻线待办';
+    if ($('#dock-ddl-admin-lbl')) $('#dock-ddl-admin-lbl').textContent = teacherMode ? '班级中枢' : '班委中枢';
+    if ($('#todo-main-title')) $('#todo-main-title').textContent = teacherMode ? '教务总览' : '刻线待办';
 
     $('#dock-admin-btn').classList.toggle('hidden', !isAdmin);
     if (!isAdmin && state.ddlLens === 'admin') state.ddlLens = 'todo';
 
     const pb = $('#dock-pending-badge');
-    if (isAdmin && state.pendingCount > 0) {
+    if ((isAdmin || leadMode) && state.pendingCount > 0) {
       pb.textContent = state.pendingCount;
       pb.classList.remove('hidden');
     } else {
       pb.classList.add('hidden');
     }
 
-    $('#plaza-create-lbl').textContent = isAdmin ? '发布班级公共 DDL' : '提议新的公共 DDL';
-    $('#comp-class-scope-title').textContent = isAdmin ? '发布班级公共 DDL' : '提议班级公共 DDL';
-    $('#comp-class-scope-sub').textContent = isAdmin ? '立即同步给全班及对应频道成员' : '提交给班委审核后同步全班';
-    $('#archive-roadmap-title').textContent = `${state.className} · 三期演进规划`;
+    const apb = $('#dock-arch-pending-badge');
+    const brokenAlerts = getBrokenAlertItems();
+    const pendingTotal = isAdmin || leadMode ? (state.archivePendingCount || 0) + (state.archivePendingShelvesCount || 0) : 0;
+    const totalArchAlerts = pendingTotal + brokenAlerts.length;
+    if (apb) {
+      if (totalArchAlerts > 0) {
+        apb.textContent = totalArchAlerts;
+        apb.classList.remove('hidden');
+      } else {
+        apb.classList.add('hidden');
+      }
+    }
+    const navChip = $('#archive-pending-nav-chip');
+    if (navChip) {
+      if (brokenAlerts.length > 0) {
+        navChip.textContent = `⚠ ${brokenAlerts.length}`;
+        navChip.style.background = 'var(--signal)';
+        navChip.style.color = '#fff';
+      } else if ((isAdmin || leadMode) && pendingTotal > 0) {
+        navChip.textContent = `待办 ${pendingTotal}`;
+        navChip.style.background = 'var(--signal)';
+        navChip.style.color = '#fff';
+      } else {
+        navChip.textContent = '二期';
+        navChip.style.background = '';
+        navChip.style.color = '';
+      }
+    }
+    const newShelfLbl = $('#arch-new-shelf-lbl');
+    if (newShelfLbl) newShelfLbl.textContent = isAdmin ? '+ 新建大库' : '+ 申请新建大库';
+
+    $('#plaza-create-lbl').textContent = isAdmin || leadMode ? '发布班级公共 DDL' : '提议新的公共 DDL';
+    $('#comp-class-scope-title').textContent = isAdmin || leadMode ? '发布班级公共 DDL' : '提议班级公共 DDL';
+    $('#comp-class-scope-sub').textContent = isAdmin
+      ? '立即同步给全班及对应频道成员'
+      : leadMode
+        ? `你负责的频道（${leadChs.length ? leadChs.join('、') : '未分配'}）可直发全班，其余需主班委审核`
+        : '提交给主班委或负责人审核后同步全班';
+    const maxMbEl = $('#arch-max-mb-lbl');
+    if (maxMbEl) maxMbEl.textContent = String(state.archiveMaxUploadMb);
+    const hintMbEl = $('#arch-type-file-hint');
+    if (hintMbEl) hintMbEl.textContent = `≤ ${state.archiveMaxUploadMb}MB 直接传上去`;
+    const subArch = $('#arch-class-scope-sub');
+    if (subArch) {
+      subArch.textContent =
+        isAdmin || leadMode || state.archiveAutoApprove
+          ? '传完直接公开给全班，主班委或项目负责人可置顶或管理'
+          : '提交至审稿台，审核通过后全班可见';
+    }
 
     renderChannelToggleList($('#pop-channel-toggles'));
     loadDingtalkBinding();
@@ -523,8 +606,8 @@
   function setArchLens(lens) {
     state.archLens = lens;
     if (state.realm !== 'archive') setRealm('archive');
-    ['spines', 'channels', 'roadmap'].forEach((k) => {
-      $(`#arch-view-${k}`).classList.toggle('hidden', k !== lens);
+    ['spines', 'channels', 'vault'].forEach((k) => {
+      $(`#arch-view-${k}`)?.classList.toggle('hidden', k !== lens);
     });
     $$('#dock-archive .vd-btn[data-arch-lens]').forEach((b) => {
       b.classList.toggle('active', b.dataset.archLens === lens);
@@ -541,8 +624,9 @@
       else if (state.ddlLens === 'cal') renderCalendarView();
       else if (state.ddlLens === 'admin') loadAndRenderAdminStudio();
     } else {
-      if (state.archLens === 'spines') renderArchiveSpines();
+      if (state.archLens === 'spines') renderArchiveGalleryView();
       else if (state.archLens === 'channels') renderArchiveChannelDrawers();
+      else if (state.archLens === 'vault') renderArchiveVaultView();
     }
   }
 
@@ -710,17 +794,34 @@
       }
       return true;
     });
-    const todoPool = baseFiltered.filter((t) => t.status === 'todo');
-    const urgent48 = todoPool.filter((t) => {
-      const h = hoursLeft(t.due_at);
-      return h >= 0 && h <= 48;
-    }).length;
-    const doneCnt = baseFiltered.filter((t) => t.status === 'done').length;
+    const teacherMode = isTeacher();
+    const todoPool = baseFiltered.filter((t) => effectiveTaskStatus(t) === 'todo');
+    if (teacherMode) {
+      const classFiltered = baseFiltered.filter((t) => t.kind === 'class');
+      const uncompletedClass = classFiltered.filter((t) => (t.todo_members || []).length > 0 || (t.done_members || []).length === 0);
+      const personalTodos = baseFiltered.filter((t) => t.kind === 'personal' && t.status === 'todo');
+      $('#stat-todo').textContent = classFiltered.length;
+      $('#stat-urgent').textContent = uncompletedClass.length;
+      $('#stat-done').textContent = personalTodos.length;
+      if ($('#stat-todo-lbl')) $('#stat-todo-lbl').textContent = '项班级任务';
+      if ($('#stat-urgent-lbl')) $('#stat-urgent-lbl').textContent = '项待全班交齐';
+      if ($('#stat-done-lbl')) $('#stat-done-lbl').textContent = '条个人备忘';
+      $('#stat-urgent').classList.toggle('is-hot', uncompletedClass.length > 0);
+    } else {
+      const urgent48 = todoPool.filter((t) => {
+        const h = hoursLeft(t.due_at);
+        return h >= 0 && h <= 48;
+      }).length;
+      const doneCnt = baseFiltered.filter((t) => t.status === 'done').length;
 
-    $('#stat-todo').textContent = todoPool.length;
-    $('#stat-urgent').textContent = urgent48;
-    $('#stat-done').textContent = doneCnt;
-    $('#stat-urgent').classList.toggle('is-hot', urgent48 > 0);
+      $('#stat-todo').textContent = todoPool.length;
+      $('#stat-urgent').textContent = urgent48;
+      $('#stat-done').textContent = doneCnt;
+      if ($('#stat-todo-lbl')) $('#stat-todo-lbl').textContent = '件待办';
+      if ($('#stat-urgent-lbl')) $('#stat-urgent-lbl').textContent = '件 48 小时内截止';
+      if ($('#stat-done-lbl')) $('#stat-done-lbl').textContent = '件已完成';
+      $('#stat-urgent').classList.toggle('is-hot', urgent48 > 0);
+    }
 
     // 焦点：离现在最近的一件待办（跟当前筛选保持一致，始终回答“接下来是什么”）
     const lead = $('#horizon-lead');
@@ -948,9 +1049,17 @@
       beyondBtn.classList.add('hidden');
     }
 
+    if (teacherMode && state.fStatus === 'ignored') state.fStatus = 'todo';
+
     // Sync filter controls (Custom Architectural Dropdowns)
+    const statusLabelMap = teacherMode
+      ? { todo: '待全交 / 备忘', all: '全部', done: '已全交 / 完成', ignored: '不适用' }
+      : { todo: '待办', all: '全部', done: '已完成', ignored: '不适用' };
     $$('#todo-status-tabs .seg-tab').forEach((b) => {
-      const on = b.dataset.st === state.fStatus;
+      const stKey = b.dataset.st;
+      if (stKey === 'ignored') b.classList.toggle('hidden', teacherMode);
+      b.textContent = statusLabelMap[stKey] || b.textContent;
+      const on = stKey === state.fStatus;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -981,15 +1090,31 @@
     syncArchDD('sort', state.fSort);
 
     // Filter list（来源、重要度、搜索、订阅已在 baseFiltered 里过滤，这里只剩状态）
-    const list = baseFiltered.filter((t) => state.fStatus === 'all' || t.status === state.fStatus);
+    const list = baseFiltered.filter((t) => state.fStatus === 'all' || effectiveTaskStatus(t) === state.fStatus);
 
     const groups = [];
-    const pushG = (cn, en, items, hot = false) => {
-      if (items.length) groups.push({ cn, en, items, hot });
+    const pushG = (cn, en, items, hot = false, renderer = renderEditorialRow, extraAction = '') => {
+      if (items.length || extraAction) groups.push({ cn, en, items, hot, renderer, extraAction });
     };
     const byDue = (a, b) => parseDue(a.due_at).getTime() - parseDue(b.due_at).getTime();
 
-    if (state.fSort === 'smart') {
+    if (teacherMode) {
+      const sortFn =
+        state.fSort === 'prio'
+          ? (a, b) => (PRIO_RANK[b.effective_priority] || 2) - (PRIO_RANK[a.effective_priority] || 2) || byDue(a, b)
+          : byDue;
+      const classList = list.filter((t) => t.kind === 'class').sort(sortFn);
+      const personalList = list.filter((t) => t.kind === 'personal').sort(sortFn);
+      if (classList.length) pushG('班级公共任务与完成进度', 'CLASS PROGRESS', classList, false, renderTeacherClassRow);
+      pushG(
+        '老师个人备忘与日程',
+        'TEACHER PERSONAL',
+        personalList,
+        false,
+        renderEditorialRow,
+        `<button type="button" class="btn-arch quiet sm" data-action="teacher-new-personal">+ 记个人备忘</button>`
+      );
+    } else if (state.fSort === 'smart') {
       const s = [...list].sort((a, b) => smartScore(b) - smartScore(a) || byDue(a, b));
       pushG('建议先做', 'ON THE HORIZON', s.slice(0, 5), false);
       pushG('其余待办', 'NEXT UP', s.slice(5), false);
@@ -1025,9 +1150,16 @@
             <div class="group-block">
               <div class="group-hdr ${g.hot ? 'hot' : ''}">
                 <h3>${g.cn}</h3>
-                <span class="cnt">${g.items.length} 件</span>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span class="cnt">${g.items.length} 件</span>
+                  ${g.extraAction || ''}
+                </div>
               </div>
-              ${g.items.map(renderEditorialRow).join('')}
+              ${
+                g.items.length
+                  ? g.items.map(g.renderer || renderEditorialRow).join('')
+                  : `<div class="empty-stage" style="padding:20px 12px"><p>暂无老师个人备忘，点击右上角「+ 记个人备忘」添加仅自己可见的备课或日程。</p></div>`
+              }
             </div>
           `
         )
@@ -1035,6 +1167,90 @@
     }
 
     renderWeeklyRhythmSidebar(now, baseFiltered);
+  }
+
+  function renderTeacherClassRow(t) {
+    const cd = countdown(t.due_at);
+    const d = parseDue(t.due_at);
+    const todoM = t.todo_members || [];
+    const doneM = t.done_members || [];
+    const totalN = Math.max(1, todoM.length + doneM.length || t.active_member_count || 1);
+    const doneN = doneM.length || t.done_count || 0;
+    const allDone = todoM.length === 0 && doneN > 0;
+    const hot = !allDone && (cd.over || cd.urgent);
+    const hasRange = Boolean(t.start_at);
+    const sd = hasRange ? parseDue(t.start_at) : null;
+    const dueStampText =
+      hasRange && sd
+        ? sameDay(sd, d) ? `${fmtMD(d)} ${fmtSpan(sd, d)}` : fmtSpan(sd, d)
+        : `${fmtMD(d)} 周${WEEK_CN[d.getDay()]} ${fmtHM(d)}`;
+    const unitLabel = ({ m: '分钟', h: '小时', d: '天' })[cd.unit] || cd.unit;
+    const prio = t.default_priority || t.effective_priority || 'medium';
+    const isExpanded = state.teacherOpenProgress.has(t.id);
+
+    return `
+      <div class="teacher-class-card prio-${prio} ${hot ? 'is-urgent' : ''}" data-action="open-detail" data-kind="class" data-id="${t.id}">
+        <div class="teacher-class-main-row">
+          <div class="teacher-prog-col">
+            <span class="teacher-prog-ratio ${allDone ? 'all-done' : ''}">${doneN}/${totalN}</span>
+            ${makeTicksHtml(doneN, totalN)}
+          </div>
+
+          <div class="ed-cd ${allDone ? 'off' : hot ? 'hot' : ''}" style="min-width:52px">
+            <span class="ed-cd-num">${cd.over ? '−' : ''}${cd.num}</span><span class="ed-cd-unit">${unitLabel}</span>
+          </div>
+
+          <div class="ed-main" style="flex:1;min-width:200px">
+            <div class="ed-title-line">
+              <button type="button" class="ed-title-btn" data-action="open-detail" data-kind="class" data-id="${t.id}"><span class="ed-title">${esc(t.title)}</span></button>
+              ${t.creator_role === 'teacher' ? `<span class="teacher-badge">师 · ${esc(t.creator_name || '老师')}</span>` : ''}
+            </div>
+            <div class="ed-meta">
+              <span class="ed-scope-cls"><i class="dia solid"></i>班级公共</span>
+              ${hasRange ? '<span class="ed-kind-pill range">时间块</span>' : ''}
+              <span>${esc(t.channel)}</span>
+              ${(t.tags || []).slice(0, 3).map((x) => `<span>#${esc(x)}</span>`).join('')}
+              <span class="ed-meta-due">${dueStampText} 截止</span>
+            </div>
+          </div>
+
+          <div class="teacher-class-actions">
+            <button type="button" class="btn-arch ${allDone ? 'quiet' : 'solid'} sm" data-action="teacher-toggle-roster" data-id="${t.id}">
+              ${allDone ? '✓ 全员已交' : `未交 ${todoM.length} 人 ${isExpanded ? '▴' : '▾'}`}
+            </button>
+            <button type="button" class="btn-arch quiet sm" data-action="open-detail" data-kind="class" data-id="${t.id}">详情 / 改期</button>
+          </div>
+        </div>
+
+        ${
+          isExpanded
+            ? `<div class="teacher-roster-drawer" data-stop-card="1">
+                <div class="teacher-roster-row">
+                  <span class="lbl signal-ink">待完成 (${todoM.length})：</span>
+                  ${
+                    todoM.length
+                      ? todoM.map((m) => `<span class="teacher-stu-chip todo">${esc(m.display_name)}</span>`).join('')
+                      : `<span class="mono-xs" style="color:var(--ink-3)">所有订阅同学均已完成</span>`
+                  }
+                  ${
+                    todoM.length
+                      ? `<button type="button" class="btn-arch quiet sm" style="margin-left:auto" data-action="teacher-copy-remind" data-id="${t.id}">复制催交名单</button>`
+                      : ''
+                  }
+                </div>
+                <div class="teacher-roster-row">
+                  <span class="lbl">已完成 (${doneM.length})：</span>
+                  ${
+                    doneM.length
+                      ? doneM.map((m) => `<span class="teacher-stu-chip done">${esc(m.display_name)}</span>`).join('')
+                      : `<span class="mono-xs" style="color:var(--ink-3)">暂无同学提交</span>`
+                  }
+                </div>
+              </div>`
+            : ''
+        }
+      </div>
+    `;
   }
 
   function renderEditorialRow(t) {
@@ -1077,6 +1293,7 @@
         <div class="ed-main">
           <div class="ed-title-line">
             <button type="button" class="ed-title-btn" data-action="open-detail" data-kind="${t.kind}" data-id="${t.id}"><span class="ed-title">${esc(rowTitle)}</span></button>
+            ${t.kind === 'class' && t.creator_role === 'teacher' ? `<span class="teacher-badge">师 · ${esc(t.creator_name || '老师')}</span>` : ''}
             ${memoPips}
           </div>
           <div class="ed-meta">
@@ -1342,7 +1559,7 @@
   // ==================== DDL 03: PUBLIC PLAZA ====================
 
   function renderPlazaView() {
-    const isAdmin = state.user.role === 'admin';
+    const isAdmin = isStaff();
     const published = state.allClassTasks.filter((t) => t.approval_status === 'approved');
     const pending = state.allClassTasks.filter((t) => t.approval_status === 'pending');
 
@@ -1428,16 +1645,17 @@
           .map((t) => {
             const d = parseDue(t.due_at);
             const mine = t.created_by === state.user.id;
+            const canApprove = canManageChannel(t.channel);
             return `
               <div class="prop-item">
                 <button type="button" class="prop-item-title" data-action="open-detail" data-kind="class" data-id="${t.id}">${esc(t.title)}</button>
                 <div class="prop-item-meta">${esc(t.channel)} · ${fmtMD(d)} ${fmtHM(d)} · 提议人 ${esc(t.creator_name || '同学')}</div>
                 <div class="prop-item-actions">
                   ${
-                    isAdmin
+                    canApprove
                       ? `<button type="button" class="btn-arch solid sm" data-action="approve-proposal" data-id="${t.id}">通过并同步</button>
                          <button type="button" class="btn-arch quiet sm" data-action="delete-class" data-id="${t.id}">驳回</button>`
-                      : `<span class="lbl">待班委审核</span>${
+                      : `<span class="lbl">待主班委/负责人审核</span>${
                           mine ? `<button type="button" class="lbl" style="margin-left:auto" data-action="delete-class" data-id="${t.id}">撤回</button>` : ''
                         }`
                   }
@@ -2023,27 +2241,62 @@
         )
         .join('');
 
-      $('#admin-members-list').innerHTML = (data.members || [])
+      state.adminMembers = data.members || [];
+      $('#admin-members-list').innerHTML = state.adminMembers
         .map((m) => {
           const isMe = m.id === state.user.id;
+          const mChs = m.managed_channels || [];
+          const rLabel =
+            m.role === 'teacher'
+              ? '教务老师'
+              : m.role === 'admin'
+                ? '主班委'
+                : m.role === 'lead'
+                  ? `项目负责人${mChs.length ? ` · ${mChs.join(' / ')}` : '（未选项目）'}`
+                  : '普通同学';
           return `
-            <div class="admin-mem-row">
+            <div class="admin-mem-row" style="flex-wrap:wrap">
               <div class="admin-mem-info">
                 <strong>${esc(m.display_name)}</strong>
-                <div class="admin-mem-sub">@${esc(m.username)} · ${m.role === 'admin' ? '班委管理员' : '普通同学'}</div>
+                <div class="admin-mem-sub">@${esc(m.username)} · ${esc(rLabel)}</div>
               </div>
               <div class="admin-mem-actions">
                 <button type="button" class="btn-arch quiet sm" data-action="admin-view-member" data-id="${m.id}" data-name="${esc(m.display_name)}">查看进度</button>
                 ${
                   !isMe && state.ssoMode
-                    ? `<span class="lbl" style="padding:0 6px">班委由论坛群组决定</span>`
+                    ? `<span class="lbl" style="padding:0 6px">班委与老师由论坛群组决定</span>`
                     : !isMe
-                    ? `<button type="button" class="btn-arch quiet sm" data-action="admin-toggle-role" data-id="${m.id}" data-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? '取消班委' : '设为班委'}</button>
+                    ? `<div class="admin-role-seg" role="group" aria-label="调整 ${esc(m.display_name)} 身份">
+                        ${[
+                          ['member', '同学'],
+                          ['lead', '项目负责人'],
+                          ['admin', '主班委'],
+                          ['teacher', '老师'],
+                        ]
+                          .map(
+                            ([rk, rl]) =>
+                              `<button type="button" class="admin-role-btn ${m.role === rk ? `active role-${rk}` : ''}" data-action="admin-set-role" data-id="${m.id}" data-role="${rk}">${rl}</button>`
+                          )
+                          .join('')}
+                       </div>
                        <button type="button" class="btn-arch quiet sm" data-action="admin-reset-pwd" data-id="${m.id}" data-name="${esc(m.display_name)}">重置密码</button>`
-                    : `<span class="lbl" style="padding:0 6px">当前账号</span>`
+                    : `<span class="lbl" style="padding:0 6px">当前账号 (${roleLabel(m.role)})</span>`
                 }
               </div>
             </div>
+            ${
+              !isMe && !state.ssoMode && m.role === 'lead'
+                ? `<div class="admin-lead-channels">
+                    <span class="lbl" style="color:var(--ink-2)">负责项目/频道（多选）：</span>
+                    ${state.channels
+                      .map((c) => {
+                        const on = mChs.includes(c.name);
+                        return `<button type="button" class="lead-ch-chip ${on ? 'active' : ''}" data-action="admin-toggle-lead-ch" data-id="${m.id}" data-ch="${esc(c.name)}">${on ? '✓ ' : ''}${esc(c.name)}</button>`;
+                      })
+                      .join('')}
+                   </div>`
+                : ''
+            }
           `;
         })
         .join('');
@@ -2104,7 +2357,7 @@
     const checkedCount = state.dtCandidates.filter((c) => c._checked).length;
     $('#dt-preview-summary').textContent = `已识别 ${state.dtCandidates.length} 条任务（已勾选 ${checkedCount} 条，可直接编辑微调）`;
     $('#dt-engine-badge').textContent = state.dtParserUsed.startsWith('ai:') ? `AI · ${state.dtParserUsed.slice(3)}` : 'LOCAL-RULES';
-    $('#dt-commit-hint').textContent = state.dtAutoApprove || state.user?.role === 'admin'
+    $('#dt-commit-hint').textContent = state.dtAutoApprove || isStaff()
       ? '收录后将直接同步至全班公共时间线（老师与同学均可）'
       : '收录后将进入公共广场待审队列';
 
@@ -2222,37 +2475,569 @@
 
   // ==================== REALM II: ARCHIVE SUB-VIEWS ====================
 
+  const ARCH_TYPE_LABELS = {
+    file: '站内小文件',
+    link: '网盘 / 钉钉云盘',
+    note: '攻略笔记',
+    bookmark: '网址书签',
+  };
+  const PROVIDER_CN = {
+    dingtalk: '钉钉云盘',
+    quark: '夸克网盘',
+    baidu: '百度网盘',
+    '123pan': '123云盘',
+    feishu: '飞书云盘',
+    onedrive: 'OneDrive',
+    aliyun: '阿里云盘',
+    web: '官方网站',
+  };
+  const FOLDER_SVG = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M2.5 4.5h5l2 2h8v9h-15z"/></svg>`;
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n <= 0) return '0 B';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function renderMarkdownBasic(raw) {
+    const lines = String(raw || '').split(/\r?\n/);
+    const out = [];
+    let listType = null;
+    const closeList = () => {
+      if (listType) {
+        out.push(`</${listType}>`);
+        listType = null;
+      }
+    };
+    const inlineFmt = (s) =>
+      esc(s)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+    for (const line of lines) {
+      const trim = line.trim();
+      if (!trim) {
+        closeList();
+        continue;
+      }
+      if (trim.startsWith('### ')) {
+        closeList();
+        out.push(`<h3>${inlineFmt(trim.slice(4))}</h3>`);
+      } else if (trim.startsWith('## ')) {
+        closeList();
+        out.push(`<h2>${inlineFmt(trim.slice(3))}</h2>`);
+      } else if (trim.startsWith('- ') || trim.startsWith('* ')) {
+        if (listType !== 'ul') {
+          closeList();
+          listType = 'ul';
+          out.push('<ul>');
+        }
+        out.push(`<li>${inlineFmt(trim.slice(2))}</li>`);
+      } else if (/^\d+\.\s+/.test(trim)) {
+        if (listType !== 'ol') {
+          closeList();
+          listType = 'ol';
+          out.push('<ol>');
+        }
+        out.push(`<li>${inlineFmt(trim.replace(/^\d+\.\s+/, ''))}</li>`);
+      } else {
+        closeList();
+        out.push(`<p style="margin:6px 0">${inlineFmt(trim)}</p>`);
+      }
+    }
+    closeList();
+    return out.join('') || '<p style="color:var(--ink-3)">暂无正文内容。</p>';
+  }
+
+  function archiveTypeBadge(item) {
+    if (item.template_milestones && item.template_milestones.length) {
+      return `<span class="arch-type-pill tpl">时间线模板 · ${item.template_milestones.length} 步</span>`;
+    }
+    if (item.item_type === 'file') {
+      return `<span class="arch-type-pill file">${esc((item.file_name || '').split('.').pop()?.toUpperCase() || 'FILE')} · ${formatBytes(item.file_size)}</span>`;
+    }
+    if (item.item_type === 'link') {
+      const pName = PROVIDER_CN[item.link_provider] || '网盘外链';
+      return `<span class="arch-type-pill link">${esc(pName)}${item.declared_size ? ` · ${esc(item.declared_size)}` : ''}</span>`;
+    }
+    return `<span class="arch-type-pill ${item.item_type}">${ARCH_TYPE_LABELS[item.item_type] || '资料'}</span>`;
+  }
+
+  function renderArchiveCardHtml(item) {
+    const isPending = item.approval_status === 'pending';
+    const isPersonal = item.scope === 'personal';
+    const shapeCls = isPersonal ? (item.is_private ? 'dia sq' : 'dia solid sq') : 'dia solid';
+    const linksCount = (item.linked_tasks || []).length;
+    const inOpenFolder = isPersonal ? Boolean(state.archActivePrivFolderId) : Boolean(state.archActiveClassFolderId);
+    const hideShelf = inOpenFolder || (state.archFilterShelfId !== 'all' && !isPersonal);
+    return `
+      <button type="button" class="arch-card ${item.is_pinned ? 'is-pinned' : ''} ${isPending ? 'is-pending' : ''}" data-action="open-archive-item" data-id="${item.id}">
+        <div class="arch-row-kind">
+          ${archiveTypeBadge(item)}
+          ${isPending ? `<span class="arch-pin-mark">待审核</span>` : item.is_pinned ? `<span class="arch-pin-mark">★ 置顶精品</span>` : ''}
+        </div>
+        <div class="arch-row-main">
+          <div class="arch-row-title-line">
+            <span class="arch-card-title">${esc(item.title)}</span>
+            ${(item.tags || []).slice(0, 3).map((tg) => `<span class="mono-xs" style="color:var(--ink-3)">#${esc(tg)}</span>`).join('')}
+          </div>
+          ${item.summary ? `<div class="arch-card-summary">${esc(item.summary)}</div>` : ''}
+        </div>
+        <div class="arch-row-right">
+          ${!hideShelf ? `<span class="arch-shelf-tag">${esc(item.shelf)}</span>` : ''}
+          ${!inOpenFolder && item.folder_id ? `<span class="arch-link-chip">${FOLDER_SVG}${esc(getFolderFullPathName(item.folder_id, state.archiveFolders) || item.folder_name)}</span>` : ''}
+          <span style="display:inline-flex;align-items:center;gap:4px"><i class="${shapeCls}" style="width:5px;height:5px"></i>${esc(item.channel)}</span>
+          <span class="mono-xs">v${item.version_num || 1}</span>
+          <span>@${esc(item.creator_name || '同学')}</span>
+          ${linksCount ? `<span>· ${linksCount} 关联DDL</span>` : ''}
+          ${item.link_broken_count > 0 ? `<span class="signal-ink">⚠ ${item.link_broken_count} 失效</span>` : ''}
+        </div>
+        <span class="arch-row-arrow" aria-hidden="true">→</span>
+      </button>
+    `;
+  }
+
+  function getApprovedShelves() {
+    return (state.archiveShelves || []).filter((s) => s.approval_status === 'approved');
+  }
+
+  function getBrokenAlertItems() {
+    return (state.archiveItems || []).filter(
+      (it) => it.scope === 'class' && it.link_broken_count > 0 && (canManageChannel(it.channel) || it.created_by === state.user?.id)
+    );
+  }
+
   function renderArchiveSpines() {
     const wrap = $('#archive-spines');
     if (!wrap) return;
-    // Build DOM once so CSS flex-grow & slide-in accordion transitions run smoothly!
-    if (!wrap.children.length) {
-      wrap.innerHTML = ARCHIVE_SHELVES.map((s, i) => {
-        const vertChars = Array.from(s.cn).map((ch) => `<span>${ch}</span>`).join('');
-        return `
-          <button type="button" class="spine-btn ${state.archiveActive === i ? 'open' : ''}" data-spine-idx="${i}">
-            <div class="spine-inner">
-              <div class="spine-rail">
-                <span class="num spine-letter">${s.k}</span>
-                <span class="spine-cn-vert">${vertChars}</span>
-                <span class="spine-count">${s.n}</span>
-              </div>
-              <div class="spine-detail">
-                <div class="lbl spine-en-lbl">${s.en} · ${s.ch}</div>
-                <p class="spine-desc">${s.desc}</p>
-                <ul class="spine-list">
-                  ${s.items.map((x) => `<li><i class="dia"></i>${x}<span>规划中</span></li>`).join('')}
-                </ul>
-              </div>
-            </div>
-          </button>
-        `;
-      }).join('');
+    const shelves = getApprovedShelves();
+    if (!shelves.length) {
+      wrap.dataset.sig = '';
+      wrap.innerHTML = `<div class="empty-stage" style="width:100%;padding:40px 18px"><h3>暂无已启用的资料大库</h3><p>点击右上角「+ 申请新建大库」即可提议建立新的班级资料大库。</p></div>`;
       return;
     }
+    if (state.archiveActive >= shelves.length) state.archiveActive = 0;
+
+    const classApproved = state.archiveItems.filter((it) => it.scope === 'class' && it.approval_status === 'approved');
+    const counts = {};
+    const folderCounts = {};
+    const topByShelf = {};
+    shelves.forEach((s) => {
+      counts[s.id] = 0;
+      folderCounts[s.id] = 0;
+      topByShelf[s.id] = [];
+    });
+    classApproved.forEach((it) => {
+      if (it.shelf_id && counts[it.shelf_id] !== undefined) {
+        counts[it.shelf_id] += 1;
+        if (topByShelf[it.shelf_id].length < 3) topByShelf[it.shelf_id].push(it);
+      }
+    });
+    state.archiveFolders.forEach((f) => {
+      if (f.scope === 'class' && !f.parent_id && f.shelf_id && folderCounts[f.shelf_id] !== undefined) {
+        folderCounts[f.shelf_id] += 1;
+      }
+    });
+
+    const sig = shelves.map((s) => `${s.id}:${s.code}:${s.name}:${s.en_label}:${s.description}`).join('|');
+    if (wrap.dataset.sig !== sig) {
+      wrap.dataset.sig = sig;
+      wrap.innerHTML = shelves
+        .map((s, i) => {
+          const vertChars = Array.from(s.name).map((ch) => `<span>${esc(ch)}</span>`).join('');
+          return `
+            <button type="button" class="spine-btn ${state.archiveActive === i ? 'open' : ''}" data-spine-idx="${i}" data-shelf-id="${s.id}">
+              <div class="spine-inner">
+                <div class="spine-rail">
+                  <span class="num spine-letter">${esc(s.code || pad(i + 1))}</span>
+                  <span class="spine-cn-vert">${vertChars}</span>
+                  <span class="spine-count" data-spine-cnt="${s.id}">0 份</span>
+                </div>
+                <div class="spine-detail">
+                  <div class="lbl spine-en-lbl">${esc(s.en_label || 'LIBRARY')} · ${esc(s.name)}</div>
+                  <p class="spine-desc">${esc(s.description || '班级共享资料大库，大家可在库内自由创建文件夹与上传资料。')}</p>
+                  <ul class="spine-list" data-spine-list="${s.id}"></ul>
+                </div>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+    }
+
     wrap.querySelectorAll('.spine-btn').forEach((btn, i) => {
       btn.classList.toggle('open', i === state.archiveActive);
+      const sid = Number(btn.dataset.shelfId);
+      const cntEl = btn.querySelector(`[data-spine-cnt="${sid}"]`);
+      if (cntEl) {
+        const fc = folderCounts[sid] || 0;
+        const ic = counts[sid] || 0;
+        cntEl.textContent = fc ? `${fc} 夹 · ${ic} 份` : `${ic} 份`;
+      }
+      const listEl = btn.querySelector(`[data-spine-list="${sid}"]`);
+      if (listEl) {
+        const real = topByShelf[sid] || [];
+        listEl.innerHTML = real.length
+          ? real.map((it) => `<li><i class="dia solid"></i>${esc(it.title)}<span>v${it.version_num}</span></li>`).join('')
+          : `<li><i class="dia"></i>本大库暂未放入资料，点击「+ 新建文件夹」或「上传 / 收录资料」即可开始<span>待充实</span></li>`;
+      }
     });
+  }
+
+  function getFolderPathParts(folderId, folders) {
+    const byId = new Map((folders || []).map((f) => [f.id, f]));
+    const parts = [];
+    const seen = new Set();
+    let cur = byId.get(Number(folderId));
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      parts.unshift(cur);
+      cur = cur.parent_id ? byId.get(Number(cur.parent_id)) : null;
+    }
+    return parts;
+  }
+
+  function getFolderFullPathName(folderId, folders) {
+    return getFolderPathParts(folderId, folders)
+      .map((p) => p.name)
+      .join(' / ');
+  }
+
+  function archiveSpineMeta(item) {
+    if (item.template_milestones && item.template_milestones.length) {
+      return { code: 'TML', color: 'var(--signal)', label: '时间线模板' };
+    }
+    if (item.item_type === 'file') return { code: 'DOC', color: 'var(--ink-2)', label: '站内文件' };
+    if (item.item_type === 'link') return { code: 'DRV', color: 'var(--bronze)', label: '网盘外链' };
+    if (item.item_type === 'note') return { code: 'MD', color: 'var(--success)', label: '攻略笔记' };
+    if (item.item_type === 'bookmark') return { code: 'URL', color: 'var(--privacy)', label: '网址书签' };
+    return { code: 'DOC', color: 'var(--ink-2)', label: '资料' };
+  }
+
+  function buildArchViewToggleHtml(scope = 'class') {
+    const mode = (scope === 'personal' ? state.archPrivBrowseMode : state.archBrowseMode) === 'ledger' ? 'ledger' : 'spines';
+    return `
+      <div class="arch-view-toggle" role="group" aria-label="切换浏览视图">
+        <button type="button" class="avt-btn ${mode === 'spines' ? 'active' : ''}" data-action="arch-view-mode" data-scope="${scope}" data-mode="spines">书脊</button>
+        <button type="button" class="avt-btn ${mode === 'ledger' ? 'active' : ''}" data-action="arch-view-mode" data-scope="${scope}" data-mode="ledger">总目</button>
+      </div>
+    `;
+  }
+
+  function renderFolderBar(hostEl, scope, activeFolderId, opts = {}) {
+    if (!hostEl) return;
+    const hideChildFolders = Boolean(opts.hideChildFolders);
+    const showViewToggle = Boolean(opts.showViewToggle);
+    const folders = state.archiveFolders.filter((f) => f.scope === scope);
+    if (activeFolderId) {
+      const folder = folders.find((f) => f.id === activeFolderId);
+      if (!folder) {
+        if (scope === 'class') state.archActiveClassFolderId = null;
+        else state.archActivePrivFolderId = null;
+      } else {
+        const canManage = scope === 'personal' ? folder.created_by === state.user.id : canManageChannel(folder.channel) || folder.created_by === state.user.id;
+        const crumbs = getFolderPathParts(folder.id, folders);
+        const childFolders = folders.filter((f) => f.parent_id === folder.id);
+        hostEl.innerHTML = `
+          <div class="arch-folder-breadcrumb">
+            <div class="arch-folder-crumbs">
+              <button type="button" class="arch-crumb-link" data-action="arch-close-folder" data-scope="${scope}">全部</button>
+              ${crumbs
+                .map((c, idx) =>
+                  idx === crumbs.length - 1
+                    ? `<span style="color:var(--line-2)">/</span><span class="arch-folder-icon">${FOLDER_SVG}</span><strong>${esc(c.name)}</strong>`
+                    : `<span style="color:var(--line-2)">/</span><button type="button" class="arch-crumb-link" data-action="arch-open-folder" data-scope="${scope}" data-id="${c.id}">${esc(c.name)}</button>`
+                )
+                .join('')}
+              <span class="mono-xs" style="color:var(--ink-3);margin-left:4px">· @${esc(folder.creator_name)} · ${childFolders.length ? `${childFolders.length} 子夹 · ` : ''}${folder.item_count} 份资料</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${showViewToggle ? buildArchViewToggleHtml(scope) : ''}
+              <button type="button" class="btn-arch quiet sm" data-action="arch-new-subfolder" data-scope="${scope}" data-parent-id="${folder.id}">+ 新建子文件夹</button>
+              <button type="button" class="btn-arch solid sm" data-action="arch-new-in-folder" data-scope="${scope}" data-fid="${folder.id}">+ 上传到此文件夹</button>
+              ${
+                canManage
+                  ? `<button type="button" class="btn-arch quiet sm" data-action="arch-rename-folder" data-id="${folder.id}">重命名</button>
+                     <button type="button" class="btn-arch quiet sm" data-action="arch-delete-folder" data-id="${folder.id}">删除</button>`
+                  : ''
+              }
+            </div>
+          </div>
+          ${folder.description ? `<p class="arch-folder-desc">${esc(folder.description)}</p>` : ''}
+          ${
+            !hideChildFolders && childFolders.length
+              ? `<div class="arch-folder-list">
+                  ${childFolders
+                    .map(
+                      (f) => `
+                    <button type="button" class="arch-folder-row" data-action="arch-open-folder" data-scope="${scope}" data-id="${f.id}">
+                      <span class="arch-folder-icon">${FOLDER_SVG}</span>
+                      <div class="arch-folder-info">
+                        <div class="arch-folder-name">${esc(f.name)}</div>
+                      </div>
+                      <div class="arch-row-right">
+                        <span class="lbl">子文件夹</span>
+                        <span>${f.subfolder_count ? `${f.subfolder_count} 子夹 · ` : ''}${f.item_count} 份</span>
+                        <span>@${esc(f.creator_name)}</span>
+                      </div>
+                      <span class="arch-row-arrow" aria-hidden="true">→</span>
+                    </button>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+        `;
+        return;
+      }
+    }
+
+    const rootFolders = folders.filter(
+      (f) =>
+        !f.parent_id &&
+        (scope !== 'class' || state.archFilterShelfId === 'all' || Number(f.shelf_id) === Number(state.archFilterShelfId))
+    );
+    const activeShelf =
+      scope === 'class' && state.archFilterShelfId !== 'all'
+        ? getApprovedShelves().find((s) => String(s.id) === String(state.archFilterShelfId))
+        : null;
+    const rootBarHtml = showViewToggle
+      ? `
+        <div class="arch-folder-breadcrumb">
+          <div class="arch-folder-crumbs">
+            <strong>${scope === 'personal' ? '私人资料柜根目录' : activeShelf ? `${esc(activeShelf.code)} · ${esc(activeShelf.name)}` : '全部大库根目录'}</strong>
+            <span class="mono-xs" style="color:var(--ink-3);margin-left:4px">· ${rootFolders.length} 个文件夹</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${buildArchViewToggleHtml(scope)}
+          </div>
+        </div>
+      `
+      : '';
+
+    if (hideChildFolders) {
+      hostEl.innerHTML = rootBarHtml;
+      return;
+    }
+    if (!rootFolders.length) {
+      hostEl.innerHTML = rootBarHtml;
+      return;
+    }
+    hostEl.innerHTML = `
+      ${rootBarHtml}
+      <div class="arch-folder-list">
+        ${rootFolders
+          .map(
+            (f) => `
+          <button type="button" class="arch-folder-row" data-action="arch-open-folder" data-scope="${scope}" data-id="${f.id}">
+            <span class="arch-folder-icon">${FOLDER_SVG}</span>
+            <div class="arch-folder-info">
+              <div class="arch-folder-name">${esc(f.name)}</div>
+            </div>
+            <div class="arch-row-right">
+              ${scope === 'class' && f.shelf ? `<span class="lbl">${esc(f.shelf)}</span>` : '<span class="lbl">文件夹</span>'}
+              <span>${f.subfolder_count ? `${f.subfolder_count} 子夹 · ` : ''}${f.item_count} 份</span>
+              <span>@${esc(f.creator_name)}</span>
+            </div>
+            <span class="arch-row-arrow" aria-hidden="true">→</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  function renderArchiveV2Spines(host, levelFolders, levelItems, isRoot, scope = 'class') {
+    const isPriv = scope === 'personal';
+    if (!levelFolders.length && !levelItems.length) {
+      host.innerHTML = `<div class="empty-stage" style="padding:42px 16px"><h3>${isPriv ? (isRoot ? '私人资料柜还是空的' : '这个私人文件夹还是空的') : isRoot ? '当前大库暂无文件夹与根目录资料' : '这个文件夹里还没有内容'}</h3><p>${isPriv ? '点击右上角「+ 新建私人文件夹」或「存入私人资料」，安全保存仅自己可见的文书初稿、Brag Sheet 与成绩记录。' : '点击上方「+ 新建文件夹」或「上传 / 收录资料」即可开始沉淀内容。'}</p></div>`;
+      return;
+    }
+    const heights = [248, 232, 260, 240];
+    host.innerHTML = `
+      <div class="arch-v2-shelf-wrap ${isPriv ? 'is-private' : ''}">
+        ${
+          levelFolders.length
+            ? `<section>
+                <div class="arch-v2-shelf-head">
+                  <h3>档案函套 · ${isPriv ? '私人文件夹' : '文件夹'}（${levelFolders.length}）</h3>
+                  <span>轻点抽开函套</span>
+                </div>
+                <div class="arch-v2-slipcases">
+                  ${levelFolders
+                    .map(
+                      (f) => `
+                    <button type="button" class="arch-v2-slipcase" data-action="arch-open-folder" data-scope="${scope}" data-id="${f.id}" title="${esc(f.description || f.name)}">
+                      <span class="arch-v2-slipcase-band"></span>
+                      <div class="arch-v2-slipcase-label">
+                        <div class="arch-v2-slipcase-title">${esc(f.name)}</div>
+                        <div class="arch-v2-slipcase-meta">${f.subfolder_count ? `${f.subfolder_count} 夹 · ` : ''}${f.item_count} 卷</div>
+                      </div>
+                      <div class="arch-v2-slipcase-foot">
+                        <span>@${esc(f.creator_name || '同学')}</span>
+                        <span class="arch-v2-eyelet"></span>
+                      </div>
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+              </section>`
+            : ''
+        }
+        <section>
+          <div class="arch-v2-shelf-head">
+            <h3>立架卷宗 · ${isRoot ? '根目录散落' : '本层资料'}（${levelItems.length}）</h3>
+            <span>悬停抽阅 · 点击展卷详情</span>
+          </div>
+          ${
+            levelItems.length
+              ? `<div class="arch-v2-spines-ledge">
+                  ${levelItems
+                    .map((it, idx) => {
+                      const sm = archiveSpineMeta(it);
+                      const h = heights[idx % heights.length];
+                      const isPinned = Boolean(it.is_pinned);
+                      const isPending = it.approval_status === 'pending';
+                      return `
+                        <button type="button" class="arch-v2-spine ${isPinned ? 'is-pinned' : ''} ${isPending ? 'is-pending' : ''}" style="height:${h}px" data-action="open-archive-item" data-id="${it.id}" title="${esc(it.title)}">
+                          <div class="arch-v2-spine-top">
+                            <span class="arch-v2-headband" style="background:${isPinned ? 'var(--signal)' : sm.color}"></span>
+                            <span class="arch-v2-code" style="color:${isPinned ? 'var(--paper)' : sm.color}">${sm.code}</span>
+                            ${it.link_broken_count > 0 ? `<span class="arch-v2-broken-dot" title="${it.link_broken_count} 人反馈失效"></span>` : ''}
+                          </div>
+                          <div class="arch-v2-spine-title">${esc(it.title)}</div>
+                          <div class="arch-v2-spine-foot">
+                            <span class="arch-v2-spine-rule"></span>
+                            <span class="mono-xs" style="opacity:0.72">v${it.version_num || 1}</span>
+                          </div>
+                        </button>`;
+                    })
+                    .join('')}
+                </div>`
+              : `<div style="padding:18px 4px;font-size:12.5px;color:var(--ink-3)">${isRoot ? '根目录暂无散落资料，可点击上方函套进入子文件夹查看，或直接收录新资料。' : '本文件夹暂无直接放入的资料。'}</div>`
+          }
+        </section>
+      </div>
+    `;
+  }
+
+  function renderArchiveGalleryView() {
+    renderArchiveSpines();
+    const shelves = getApprovedShelves();
+    if (state.archFilterShelfId !== 'all' && !shelves.some((s) => String(s.id) === String(state.archFilterShelfId))) {
+      state.archFilterShelfId = 'all';
+    }
+    const tabsHost = $('#arch-shelf-tabs');
+    if (tabsHost) {
+      tabsHost.innerHTML = [
+        `<button type="button" class="seg-tab ${state.archFilterShelfId === 'all' ? 'active' : ''}" data-arch-shelf-id="all">全部大库</button>`,
+        ...shelves.map(
+          (s) =>
+            `<button type="button" class="seg-tab ${String(state.archFilterShelfId) === String(s.id) ? 'active' : ''}" data-arch-shelf-id="${s.id}">${esc(s.code)} ${esc(s.name)}</button>`
+        ),
+      ].join('');
+    }
+    const subBtn = $('#arch-sub-btn');
+    if (subBtn) {
+      subBtn.classList.toggle('active', state.archFilterSubOnly);
+      subBtn.setAttribute('aria-pressed', String(state.archFilterSubOnly));
+    }
+    const typeLbl = { all: '全部', file: '站内小文件', link: '网盘/钉钉云盘', note: '攻略笔记', bookmark: '网址书签' }[state.archFilterType] || '全部';
+    const ddVal = $('#dd-val-archtype');
+    if (ddVal) ddVal.textContent = typeLbl;
+    $$('[data-dd-opt="archtype"]').forEach((o) => o.classList.toggle('active', o.dataset.val === state.archFilterType));
+
+    const bannerEl = $('#arch-broken-banner');
+    if (bannerEl) {
+      const brokenAlerts = getBrokenAlertItems();
+      if (brokenAlerts.length) {
+        const mineCount = brokenAlerts.filter((x) => x.created_by === state.user?.id).length;
+        const isAdmin = isStaff();
+        const msg = isAdmin
+          ? `班级共有 <strong>${brokenAlerts.length}</strong> 份网盘资料被同学反馈链接失效${mineCount ? `（其中 ${mineCount} 份由你上传）` : ''}，请及时更新或核实。`
+          : `你上传的 <strong>${brokenAlerts.length}</strong> 份网盘资料被同学反馈链接可能已过期/失效，请及时补链或核实。`;
+        bannerEl.className = 'privacy-notice-bar';
+        bannerEl.style.cssText = 'margin-top:16px;border-color:var(--signal);background:var(--signal-soft);justify-content:space-between';
+        bannerEl.innerHTML = `
+          <span><strong class="signal-ink">⚠ 链接失效提醒：</strong>${msg}</span>
+          <button type="button" class="btn-arch solid sm" data-action="arch-go-vault">前往处理 →</button>
+        `;
+      } else {
+        bannerEl.className = 'hidden';
+        bannerEl.innerHTML = '';
+      }
+    }
+
+    const q = (state.archFilterQuery || '').trim().toLowerCase();
+    const hasSearchOrType = Boolean(q || state.archFilterType !== 'all');
+    const browseMode = state.archBrowseMode === 'ledger' ? 'ledger' : 'spines';
+    const useV2Stage = !hasSearchOrType && browseMode === 'spines';
+
+    renderFolderBar($('#arch-folder-bar'), 'class', state.archActiveClassFolderId, {
+      hideChildFolders: useV2Stage,
+      showViewToggle: !hasSearchOrType,
+    });
+
+    const host = $('#archive-list-host');
+    if (!host) return;
+    host.className = useV2Stage ? 'arch-stage-v2' : 'arch-card-grid';
+
+    const allClassFolders = state.archiveFolders.filter((f) => f.scope === 'class');
+    const allVisibleClassItems = state.archiveItems.filter((it) => {
+      if (it.scope !== 'class') return false;
+      if (it.approval_status !== 'approved' && it.created_by !== state.user.id && state.user.role !== 'admin') return false;
+      return true;
+    });
+
+    if (useV2Stage) {
+      const curFid = state.archActiveClassFolderId || null;
+      const levelFolders = allClassFolders.filter(
+        (f) =>
+          (f.parent_id || null) === curFid &&
+          (curFid !== null || state.archFilterShelfId === 'all' || Number(f.shelf_id) === Number(state.archFilterShelfId))
+      );
+      const levelItems = allVisibleClassItems.filter((it) => {
+        if ((it.folder_id || null) !== curFid) return false;
+        if (curFid === null) {
+          if (state.archFilterShelfId !== 'all' && Number(it.shelf_id) !== Number(state.archFilterShelfId)) return false;
+          if (state.archFilterSubOnly && !it.is_subscribed) return false;
+        }
+        return true;
+      });
+      renderArchiveV2Spines(host, levelFolders, levelItems, curFid === null);
+      return;
+    }
+
+    const hasRootFolders = allClassFolders.some(
+      (f) =>
+        !f.parent_id &&
+        (state.archFilterShelfId === 'all' || Number(f.shelf_id) === Number(state.archFilterShelfId))
+    );
+    const list = allVisibleClassItems.filter((it) => {
+      if (state.archActiveClassFolderId) {
+        if (it.folder_id !== state.archActiveClassFolderId) return false;
+      } else {
+        if (!hasSearchOrType && it.folder_id) return false;
+        if (state.archFilterShelfId !== 'all' && Number(it.shelf_id) !== Number(state.archFilterShelfId)) return false;
+        if (state.archFilterSubOnly && !it.is_subscribed) return false;
+      }
+      if (state.archFilterType !== 'all' && it.item_type !== state.archFilterType) return false;
+      if (q) {
+        const hay = `${it.title} ${it.summary} ${it.shelf} ${it.channel} ${it.folder_name || ''} ${it.creator_name} ${(it.tags || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (list.length) {
+      host.innerHTML = list.map(renderArchiveCardHtml).join('');
+    } else if (!state.archActiveClassFolderId && !hasSearchOrType && hasRootFolders) {
+      host.innerHTML = `<div class="empty-stage" style="grid-column:1/-1;padding:26px 16px"><h3>点击上方文件夹查看内部资料</h3><p>为避免大库根目录杂乱，已放入文件夹的资料在打开对应文件夹后显示；你也可以直接使用上方搜索栏全库查找。</p></div>`;
+    } else {
+      host.innerHTML = `<div class="empty-stage" style="grid-column:1/-1;padding:42px 16px"><h3>${state.archActiveClassFolderId ? '这个文件夹里还没有资料' : '当前条件暂无根目录资料'}</h3><p>点击上方「+ 新建文件夹」或「+ 上传 / 收录资料」即可开始沉淀内容。</p></div>`;
+    }
   }
 
   function renderArchiveChannelDrawers() {
@@ -2263,6 +3048,9 @@
       .map((c, idx) => {
         const isSub = c.is_mandatory || subs.has(c.name);
         const taskCount = state.allClassTasks.filter((t) => t.approval_status === 'approved' && t.channel === c.name).length;
+        const chItems = state.archiveItems.filter(
+          (it) => it.scope === 'class' && it.approval_status === 'approved' && it.channel === c.name
+        );
         return `
           <div class="arch-drawer-card">
             <div class="arch-drawer-top">
@@ -2273,15 +3061,616 @@
               <span class="ch-dot-sq" style="background:${esc(c.color)}"></span>
               <h3>${esc(c.name)}</h3>
             </div>
-            <p>二期将自动聚合本频道下的历年真题、课程讲义、样卷与公共错题，并支持直接挂接到本频道的 ${taskCount} 条 DDL 上。</p>
-            <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center">
-              <span class="mono-dim">已关联 ${taskCount} 条公共 DDL</span>
-              <span class="lbl">PHASE II</span>
+            <div class="arch-drawer-items">
+              ${
+                chItems.length
+                  ? chItems
+                      .slice(0, 3)
+                      .map(
+                        (it) => `
+                    <button type="button" class="arch-drawer-item-btn" data-action="open-archive-item" data-id="${it.id}">
+                      <span>[${esc(it.shelf)}] ${esc(it.title)}</span>
+                      <em>v${it.version_num}</em>
+                    </button>`
+                      )
+                      .join('')
+                  : `<p style="margin:6px 0">该科目抽屉暂未收录公开资料，点击下方即可立即上传第一份。</p>`
+              }
+            </div>
+            <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span class="mono-dim">${chItems.length} 份资料 · ${taskCount} 条 DDL</span>
+              <button type="button" class="btn-arch quiet sm" data-action="arch-new-in-ch" data-ch="${esc(c.name)}">+ 传资料</button>
             </div>
           </div>
         `;
       })
       .join('');
+  }
+
+  function renderArchiveVaultView() {
+    const privBrowseMode = state.archPrivBrowseMode === 'ledger' ? 'ledger' : 'spines';
+    const usePrivSpines = privBrowseMode === 'spines';
+    renderFolderBar($('#arch-priv-folder-bar'), 'personal', state.archActivePrivFolderId, {
+      hideChildFolders: usePrivSpines,
+      showViewToggle: true,
+    });
+    const allPriv = state.archiveItems.filter((it) => it.scope === 'personal');
+    const privFolders = state.archiveFolders.filter(
+      (f) => f.scope === 'personal' && (f.parent_id || null) === (state.archActivePrivFolderId || null)
+    );
+    const hasPrivFolders = state.archiveFolders.some((f) => f.scope === 'personal' && !f.parent_id);
+    const privItems = state.archActivePrivFolderId
+      ? allPriv.filter((it) => it.folder_id === state.archActivePrivFolderId)
+      : allPriv.filter((it) => !it.folder_id);
+    const privCount = $('#arch-private-count-lbl');
+    if (privCount) privCount.textContent = `${privItems.length} 件`;
+    const privHost = $('#arch-private-host');
+    if (privHost) {
+      privHost.className = usePrivSpines ? 'arch-stage-v2' : 'arch-card-grid single-col';
+      if (usePrivSpines) {
+        renderArchiveV2Spines(privHost, privFolders, privItems, !state.archActivePrivFolderId, 'personal');
+      } else {
+        privHost.innerHTML = privItems.length
+          ? privItems.map(renderArchiveCardHtml).join('')
+          : !state.archActivePrivFolderId && hasPrivFolders
+            ? `<div class="empty-stage" style="padding:26px 12px"><h3>点击上方私人文件夹查看内部文件</h3><p>已归入私人文件夹的文件只在打开文件夹后显示。</p></div>`
+            : `<div class="empty-stage" style="padding:32px 12px"><h3>${state.archActivePrivFolderId ? '这个私人文件夹还是空的' : '私人资料柜还是空的'}</h3><p>点击右上角「存入私人资料」，安全保存仅自己可见的文书初稿、Brag Sheet 与成绩记录。</p></div>`;
+      }
+    }
+
+    const isAdmin = isStaff();
+    const leadMode = isLead();
+    const autoBox = $('#arch-admin-auto-box');
+    const autoToggle = $('#arch-auto-approve-toggle');
+    if (autoBox && autoToggle) {
+      autoBox.classList.toggle('hidden', !isAdmin);
+      autoToggle.classList.toggle('on', state.archiveAutoApprove);
+      autoToggle.setAttribute('aria-checked', String(state.archiveAutoApprove));
+    }
+
+    const asideTitle = $('#arch-review-aside-title');
+    const pendingShelves = state.archiveShelves.filter((s) => s.approval_status === 'pending');
+    const approvedShelves = getApprovedShelves();
+    const pendingItems = state.archiveItems.filter(
+      (it) => it.scope === 'class' && it.approval_status === 'pending' && canManageChannel(it.channel)
+    );
+    const brokenAlerts = getBrokenAlertItems();
+    const classApproved = state.archiveItems.filter((it) => it.scope === 'class' && it.approval_status === 'approved');
+    const leadApproved = leadMode ? classApproved.filter((it) => canManageChannel(it.channel)) : [];
+    const myShared = state.archiveItems.filter((it) => it.scope === 'class' && it.created_by === state.user.id);
+    const showPendingQueue = (isAdmin || leadMode) && (!state.archiveAutoApprove || pendingItems.length > 0);
+    if (asideTitle) {
+      asideTitle.textContent = isAdmin
+        ? pendingShelves.length > 0 || showPendingQueue || brokenAlerts.length > 0
+          ? '大库审批 · 失效巡检台'
+          : '大库管理 & 共享巡检'
+        : leadMode
+          ? '负责项目资料审稿 & 巡检'
+          : brokenAlerts.length > 0
+            ? '待更新外链 · 我的分享'
+            : '我的大库申请与共享记录';
+    }
+    const pendingLbl = $('#arch-pending-count-lbl');
+    if (pendingLbl) {
+      const totalPending = pendingShelves.length + pendingItems.length;
+      const parts = [];
+      if (brokenAlerts.length > 0) parts.push(`${brokenAlerts.length} 失效外链`);
+      if (isAdmin && totalPending > 0) parts.push(`${totalPending} 待处理`);
+      else if (!isAdmin && pendingShelves.length > 0) parts.push(`${pendingShelves.length} 待批建库`);
+      pendingLbl.textContent = parts.length
+        ? parts.join(' · ')
+        : isAdmin
+          ? `${approvedShelves.length} 个大库 · ${classApproved.length} 份`
+          : `${myShared.length} 份已发`;
+    }
+
+    const reviewList = $('#arch-review-list');
+    if (!reviewList) return;
+    const brokenAlertSectionHtml = brokenAlerts.length
+      ? `<div style="margin-bottom:16px">
+          <div class="lbl signal-ink" style="margin-bottom:8px">⚠ 待处理失效外链提醒 (${brokenAlerts.length})</div>
+          ${brokenAlerts
+            .map(
+              (it) => `
+            <div class="arch-ver-row" style="flex-direction:column;align-items:stretch;gap:8px;margin-bottom:8px;border-color:var(--signal);background:var(--signal-soft)">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <strong style="cursor:pointer" data-action="open-archive-item" data-id="${it.id}">[${esc(it.shelf)}] ${esc(it.title)}</strong>
+                <span class="lbl signal-ink">${it.link_broken_count} 人反馈失效</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-2)">上传者 @${esc(it.creator_name)} · 更新链接后将自动取消失效提示</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+                <button type="button" class="btn-arch quiet sm" data-action="open-archive-item" data-id="${it.id}">查看详情</button>
+                <button type="button" class="btn-arch solid sm" data-action="arch-edit" data-id="${it.id}">更新外链</button>
+                <button type="button" class="btn-arch quiet sm" data-action="arch-clear-broken" data-id="${it.id}">确认有效·清除提示</button>
+              </div>
+            </div>`
+            )
+            .join('')}
+        </div>`
+      : '';
+    const shelfSectionHtml = pendingShelves.length
+      ? `<div style="margin-bottom:16px">
+          <div class="lbl signal-ink" style="margin-bottom:8px">待班委同意的新建大库申请 (${pendingShelves.length})</div>
+          ${pendingShelves
+            .map(
+              (s) => `
+            <div class="arch-ver-row" style="flex-direction:column;align-items:stretch;gap:8px;margin-bottom:8px;border-color:var(--signal)">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <strong>${esc(s.code)} · ${esc(s.name)}</strong>
+                <span class="lbl signal-ink">待班委同意</span>
+              </div>
+              ${s.description ? `<div style="font-size:12px;color:var(--ink-2)">${esc(s.description)}</div>` : ''}
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--ink-3)">
+                <span>申请人 @${esc(s.creator_name)}</span>
+                <div style="display:flex;gap:6px">
+                  ${
+                    isAdmin
+                      ? `<button type="button" class="btn-arch solid sm" data-action="arch-approve-shelf" data-id="${s.id}">同意建立</button>
+                         <button type="button" class="btn-arch quiet sm" data-action="arch-delete-shelf" data-id="${s.id}">驳回</button>`
+                      : `<button type="button" class="btn-arch quiet sm" data-action="arch-delete-shelf" data-id="${s.id}">撤回申请</button>`
+                  }
+                </div>
+              </div>
+            </div>`
+            )
+            .join('')}
+        </div>`
+      : '';
+
+    const adminShelvesHtml = isAdmin
+      ? `<div style="margin-bottom:16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <span class="lbl">已启用大库 (${approvedShelves.length})</span>
+            <button type="button" class="btn-arch quiet sm" data-action="arch-open-new-shelf">+ 新建大库</button>
+          </div>
+          ${approvedShelves
+            .map(
+              (s) => `
+            <div class="arch-ver-row" style="margin-bottom:6px">
+              <div>
+                <strong>${esc(s.code)} · ${esc(s.name)}</strong>
+                <span class="mono-xs" style="color:var(--ink-3);margin-left:6px">${s.folder_count} 夹 · ${s.item_count} 份</span>
+              </div>
+              <button type="button" class="btn-arch quiet sm" data-action="arch-delete-shelf" data-id="${s.id}" data-name="${esc(s.name)}">删除</button>
+            </div>`
+            )
+            .join('')}
+        </div>`
+      : '';
+
+    const rows = isAdmin
+      ? showPendingQueue ? pendingItems : classApproved.slice(0, 8)
+      : leadMode
+        ? showPendingQueue ? pendingItems : leadApproved.slice(0, 8)
+        : myShared;
+    const rowsHtml = rows.length
+      ? rows
+          .map(
+            (it) => {
+              const canMod = canManageChannel(it.channel);
+              return `
+          <div class="arch-ver-row" style="flex-direction:column;align-items:stretch;gap:8px;margin-bottom:10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <strong style="font-size:13px;cursor:pointer" data-action="open-archive-item" data-id="${it.id}">[${esc(it.shelf)}] ${esc(it.title)}</strong>
+              <span class="lbl ${it.approval_status === 'pending' ? 'signal-ink' : ''}">${it.approval_status === 'pending' ? '待审核' : it.is_pinned ? '★ 已置顶' : '已公开'}</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--ink-3)">
+              <span>@${esc(it.creator_name)} · ${esc(it.channel)}</span>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn-arch quiet sm" data-action="open-archive-item" data-id="${it.id}">预览</button>
+                ${
+                  canMod && it.approval_status === 'pending'
+                    ? `<button type="button" class="btn-arch solid sm" data-action="arch-approve" data-id="${it.id}">通过公开</button>
+                       <button type="button" class="btn-arch quiet sm" data-action="arch-reject" data-id="${it.id}">驳回</button>`
+                    : canMod
+                      ? `<button type="button" class="btn-arch quiet sm" data-action="arch-toggle-pin" data-id="${it.id}">${it.is_pinned ? '取消置顶' : '置顶'}</button>
+                         <button type="button" class="btn-arch quiet sm" data-action="arch-reject" data-id="${it.id}">删除</button>`
+                      : ''
+                }
+              </div>
+            </div>
+          </div>`;
+            }
+          )
+          .join('')
+      : `<div class="empty-stage" style="padding:20px 10px"><h3>${isAdmin || leadMode ? (showPendingQueue ? '暂无待审核资料' : '暂无共享资料') : '你还没有发布过共享资料'}</h3><p>${isAdmin || leadMode ? '同学上传共享资料后传完即公开，主班委与项目负责人可置顶或管理。' : '在任意大库里可自由新建文件夹并直接上传资料。'}</p></div>`;
+
+    reviewList.innerHTML = brokenAlertSectionHtml + shelfSectionHtml + adminShelvesHtml + rowsHtml;
+  }
+
+  function openArchiveDetail(id) {
+    state.archDetailId = Number(id);
+    state.archConfirmDelete = false;
+    state.archVersionMode = false;
+    $('#arch-detail-overlay').classList.remove('hidden');
+    $('#spatial-stage').classList.add('receded');
+    renderArchiveDetailFolio();
+  }
+
+  function closeArchiveDetail() {
+    state.archDetailId = null;
+    state.archConfirmDelete = false;
+    state.archVersionMode = false;
+    $('#arch-detail-overlay').classList.add('hidden');
+    if (!state.detailRef && $('#member-overlay').classList.contains('hidden')) {
+      $('#spatial-stage').classList.remove('receded');
+    }
+  }
+
+  function renderArchiveDetailFolio() {
+    if (!state.archDetailId) return;
+    const item = state.archiveItems.find((x) => x.id === state.archDetailId);
+    if (!item) {
+      closeArchiveDetail();
+      return;
+    }
+    const isAdmin = canManageChannel(item.channel);
+    const canEdit = item.scope === 'personal' ? item.created_by === state.user.id : isAdmin || item.created_by === state.user.id;
+    const isPending = item.scope === 'class' && item.approval_status === 'pending';
+    const ext = (item.file_name || '').split('.').pop()?.toLowerCase() || '';
+    const isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+    const isPdf = ext === 'pdf';
+
+    let contentBlock = '';
+    if (item.item_type === 'file') {
+      const fileUrl = `/api/archive/items/${item.id}/file`;
+      contentBlock = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--paper);border:1px solid var(--line)">
+          <div>
+            <strong style="font-size:13.5px">${esc(item.file_name)}</strong>
+            <div class="mono-xs" style="color:var(--ink-3);margin-top:2px">${formatBytes(item.file_size)} · 当前版本 v${item.version_num} · 下载/查看 ${item.download_count || 0} 次</div>
+          </div>
+          <a href="${fileUrl}?download=1" class="btn-arch solid sm" style="text-decoration:none">下载文件</a>
+        </div>
+        ${
+          isPdf
+            ? `<div class="arch-preview-frame-wrap"><iframe class="arch-preview-iframe" src="${fileUrl}?preview=1" title="${esc(item.file_name)}"></iframe></div>`
+            : isImage
+              ? `<div class="arch-preview-frame-wrap" style="padding:12px"><img class="arch-preview-img" src="${fileUrl}?preview=1" alt="${esc(item.file_name)}" /></div>`
+              : `<div class="mono-xs" style="padding:12px 14px;border:1px dashed var(--line-2);color:var(--ink-2)">此文件格式（.${esc(ext)}）暂不支持浏览器内嵌预览，请点击上方「下载文件」在本地打开。</div>`
+        }
+      `;
+    } else if (item.item_type === 'link') {
+      const prov = PROVIDER_CN[item.link_provider] || '云盘链接';
+      contentBlock = `
+        <div class="arch-cloud-box">
+          <div class="arch-cloud-row">
+            <div>
+              <span class="lbl signal-ink">${esc(prov)}${item.declared_size ? ` · 约 ${esc(item.declared_size)}` : ''}</span>
+              <div class="mono-xs" style="color:var(--ink-2);margin-top:4px;word-break:break-all">${esc(item.external_url)}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${item.extract_code ? `<span class="arch-extract-code">提取码 <strong>${esc(item.extract_code)}</strong> <button type="button" class="btn-arch quiet sm" data-action="arch-copy-code" data-code="${esc(item.extract_code)}">复制</button></span>` : ''}
+              <a href="${esc(item.external_url)}" target="_blank" rel="noopener noreferrer" class="btn-arch solid sm" style="text-decoration:none">前往网盘下载 →</a>
+            </div>
+          </div>
+          <div class="arch-cloud-row" style="border-top:1px solid var(--line);padding-top:10px">
+            <span class="mono-xs" style="color:var(--ink-3)">大文件存储在第三方云盘，不占用班级服务器带宽。</span>
+            ${item.reported_by_me
+              ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                   <span class="mono-xs signal-ink">✓ 你已反馈失效（已有 ${item.link_broken_count || 1} 人反馈）</span>
+                   <button type="button" class="btn-arch quiet sm" data-action="arch-unreport-broken" data-id="${item.id}">取消反馈</button>
+                 </div>`
+              : `<button type="button" class="text-hover-btn signal-ink" data-action="arch-report-broken" data-id="${item.id}">⚠ 报告链接失效${item.link_broken_count > 0 ? `（已有 ${item.link_broken_count} 人反馈）` : ''}</button>`}
+          </div>
+        </div>
+      `;
+    } else if (item.item_type === 'bookmark') {
+      contentBlock = `
+        <div class="arch-cloud-box">
+          <div class="arch-cloud-row">
+            <div style="min-width:0;flex:1">
+              <span class="lbl">常用官网 / 学习工具书签</span>
+              <div class="mono-xs" style="color:var(--ink-2);margin-top:4px;word-break:break-all">${esc(item.external_url)}</div>
+            </div>
+            <a href="${esc(item.external_url)}" target="_blank" rel="noopener noreferrer" class="btn-arch solid sm" style="text-decoration:none">访问网站 →</a>
+          </div>
+        </div>
+      `;
+    }
+
+    const noteHtml = item.body_md ? `<div class="arch-md-body">${renderMarkdownBasic(item.body_md)}</div>` : '';
+    const defaultTplDate = toInputDT(addDays(new Date(), 30)).slice(0, 10);
+    const tplHtml =
+      item.template_milestones && item.template_milestones.length
+        ? `
+        <div class="arch-tpl-box">
+          <div class="arch-cloud-row">
+            <div>
+              <span class="lbl signal-ink">TIMELINE TEMPLATE · 可一键导入</span>
+              <h3 style="font-family:var(--font-display);font-size:18px;margin-top:2px">包含 ${item.template_milestones.length} 个里程碑节点</h3>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <input type="date" id="arch-tpl-date" class="field mono-field" value="${defaultTplDate}" style="width:auto" />
+              <button type="button" class="btn-arch solid sm" data-action="arch-apply-tpl" data-id="${item.id}">一键导入个人待办</button>
+            </div>
+          </div>
+          <ul class="arch-tpl-milestones">
+            ${item.template_milestones
+              .map(
+                (m) => `<li><span class="arch-tpl-offset">${m.offset_days < 0 ? `提前 ${Math.abs(m.offset_days)} 天` : m.offset_days === 0 ? '当天' : `延后 ${m.offset_days} 天`}</span><span><strong>${esc(m.title)}</strong>${m.description ? ` — ${esc(m.description)}` : ''}</span></li>`
+              )
+              .join('')}
+          </ul>
+        </div>
+      `
+        : '';
+
+    $('#arch-detail-folio').innerHTML = `
+      <header class="folio-top-bar">
+        <div class="folio-top-meta">
+          <strong>ARCHIVE #${pad(item.id, 3)}</strong>
+          <span style="color:var(--line-2)">/</span>
+          <span class="folio-scope-chip ${item.scope === 'personal' ? 'per' : ''}">${item.scope === 'personal' ? '私人资料柜' : isPending ? '待审投稿' : '班级共享'}</span>
+          <span class="arch-shelf-tag">${esc(item.shelf)} 柜</span>
+          <span>${esc(item.channel)}</span>
+        </div>
+        <button type="button" class="sq-btn" data-action="close-arch-detail" aria-label="关闭资料详情">${SVG.close}</button>
+      </header>
+
+      <div class="folio-body">
+        <div>
+          <h1 class="folio-title">${esc(item.title)}</h1>
+          <div class="folio-cd-exact">上传者 ${esc(item.creator_name)} · 更新于 ${esc((item.updated_at || '').replace('T', ' ').slice(0, 16))} · 版本 v${item.version_num}</div>
+          ${item.summary ? `<p style="margin-top:10px;font-size:13.5px;color:var(--ink-2);line-height:1.65">${esc(item.summary)}</p>` : ''}
+        </div>
+
+        ${
+          isPending && isAdmin
+            ? `<div class="folio-priv-card" style="border-color:var(--signal);background:var(--signal-soft)">
+                <span style="font-size:13px">${esc(item.creator_name)} 投稿至公共资料库，等待班委审核上架。</span>
+                <div style="display:flex;gap:8px;flex-shrink:0">
+                  <button type="button" class="btn-arch solid sm" data-action="arch-approve" data-id="${item.id}">通过并公开</button>
+                  <button type="button" class="btn-arch quiet sm" data-action="arch-reject" data-id="${item.id}">驳回</button>
+                </div>
+              </div>`
+            : ''
+        }
+
+        ${
+          canEdit && item.link_broken_count > 0
+            ? `<div class="folio-priv-card" style="border-color:var(--signal);background:var(--signal-soft);flex-wrap:wrap">
+                <span style="font-size:13px"><strong class="signal-ink">⚠ 已有 ${item.link_broken_count} 位同学反馈此链接失效</strong> — 更新外链后会自动清除失效提示。</span>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;flex-shrink:0">
+                  <button type="button" class="btn-arch solid sm" data-action="arch-edit" data-id="${item.id}">更新外链/提取码</button>
+                  <button type="button" class="btn-arch quiet sm" data-action="arch-clear-broken" data-id="${item.id}">确认有效·清除提示</button>
+                </div>
+              </div>`
+            : ''
+        }
+
+        ${contentBlock}
+        ${tplHtml}
+        ${noteHtml}
+
+        <div>
+          <div class="folio-sec-head">
+            <h3>关联 DDL 任务</h3>
+            <span class="lbl">点击直达任务详情</span>
+          </div>
+          ${
+            (item.linked_tasks || []).length
+              ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+                  ${item.linked_tasks
+                    .map(
+                      (lt) => `<button type="button" class="arch-link-chip" data-action="jump-task-from-arch" data-kind="${lt.kind}" data-id="${lt.id}">
+                        <i class="dia ${lt.kind === 'personal' ? 'solid sq' : 'solid'}" style="width:6px;height:6px"></i>
+                        <span>${esc(lt.title)}</span>
+                        <em style="font-style:normal;font-family:var(--font-mono)">${esc((lt.due_at || '').slice(5, 10))}</em>
+                      </button>`
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="mono-xs" style="color:var(--ink-3)">暂未关联具体 DDL，编辑资料或新建 DDL 时可随时挂接。</div>`
+          }
+        </div>
+
+        <div>
+          <div class="folio-sec-head">
+            <h3>版本留痕 (${(item.versions || []).length})</h3>
+            ${canEdit ? `<button type="button" class="btn-arch quiet sm" data-action="arch-toggle-ver-form">+ 上传新版本 / 修订</button>` : ''}
+          </div>
+          ${
+            state.archVersionMode && canEdit
+              ? `<div id="arch-ver-form" style="padding:14px;border:1px solid var(--ink);background:var(--paper);margin-bottom:12px;display:flex;flex-direction:column;gap:10px">
+                  <input type="text" id="arch-ver-note" class="field" placeholder="本次修订说明（如：补充第 4 题官方解答 / 更新提取码）" />
+                  ${
+                    item.item_type === 'file'
+                      ? `<input type="file" id="arch-ver-file" class="field" />`
+                      : item.item_type === 'note'
+                        ? `<textarea id="arch-ver-body" class="field" rows="4">${esc(item.body_md || '')}</textarea>`
+                        : `<input type="url" id="arch-ver-url" class="field mono-field" value="${esc(item.external_url || '')}" placeholder="更新后的链接" />
+                           <input type="text" id="arch-ver-code" class="field mono-field" value="${esc(item.extract_code || '')}" placeholder="提取码（可选）" />`
+                  }
+                  <div style="display:flex;gap:8px;justify-content:flex-end">
+                    <button type="button" class="btn-arch quiet sm" data-action="arch-toggle-ver-form">取消</button>
+                    <button type="button" class="btn-arch solid sm" data-action="arch-submit-ver" data-id="${item.id}">提交为 v${item.version_num + 1}</button>
+                  </div>
+                </div>`
+              : ''
+          }
+          <div class="arch-ver-list">
+            ${(item.versions || [])
+              .map(
+                (v) => `
+              <div class="arch-ver-row">
+                <div>
+                  <strong>v${v.version_num}</strong> · <span>@${esc(v.uploader_name)}</span>
+                  <span style="color:var(--ink-2);margin-left:6px">${esc(v.change_note || '更新')}</span>
+                  <div class="mono-xs" style="color:var(--ink-3)">${esc((v.created_at || '').replace('T', ' ').slice(0, 16))}${v.file_name ? ` · ${esc(v.file_name)} (${formatBytes(v.file_size)})` : ''}</div>
+                </div>
+                ${v.file_name ? `<a href="/api/archive/items/${item.id}/file?version_id=${v.id}&download=1" class="btn-arch quiet sm" style="text-decoration:none">下载此版</a>` : ''}
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        ${
+          canEdit
+            ? `<div class="folio-foot-crud">
+                ${isAdmin && item.scope === 'class' ? `<button type="button" class="btn-arch quiet sm" data-action="arch-toggle-pin" data-id="${item.id}">${item.is_pinned ? '取消置顶' : '★ 置顶精品'}</button>` : ''}
+                <button type="button" class="btn-arch quiet sm" data-action="arch-edit" data-id="${item.id}">${SVG.edit} 编辑信息与关联</button>
+                <button type="button" class="btn-arch ${state.archConfirmDelete ? 'danger' : 'quiet'} sm" style="margin-left:auto" data-action="arch-delete" data-id="${item.id}">${SVG.trash} ${state.archConfirmDelete ? '再点一次确认删除' : '删除资料'}</button>
+              </div>`
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  function openArchiveComposer(opts = {}) {
+    const isEdit = Boolean(opts.item);
+    const it = opts.item;
+    $('#arch-edit-id').value = isEdit ? it.id : '';
+    $('#arch-uploaded-id').value = '';
+    state.archUploadedFile = null;
+    state.archUploading = false;
+
+    state.archCompScope = isEdit ? it.scope : opts.scope || 'class';
+    state.archCompType = isEdit ? it.item_type : opts.itemType || 'file';
+    const approvedShelves = getApprovedShelves();
+    state.archCompShelfId = isEdit
+      ? it.shelf_id
+      : opts.shelfId ||
+        (state.archFilterShelfId !== 'all'
+          ? Number(state.archFilterShelfId)
+          : approvedShelves[0]?.id || null);
+    state.archCompChannel = isEdit ? it.channel : opts.channel || '全体通用';
+    state.archCompFolderId = isEdit
+      ? it.folder_id ? String(it.folder_id) : ''
+      : opts.folderId
+        ? String(opts.folderId)
+        : state.archCompScope === 'personal' && state.archActivePrivFolderId
+          ? String(state.archActivePrivFolderId)
+          : state.archCompScope === 'class' && state.archActiveClassFolderId
+            ? String(state.archActiveClassFolderId)
+            : '';
+    state.archCompLinkedTasks = isEdit ? (it.linked_tasks || []).map((x) => `${x.kind}:${x.id}`) : [];
+
+    $('#arch-comp-scope-wrap').classList.toggle('hidden', isEdit);
+    $('#arch-comp-type-wrap').classList.toggle('hidden', isEdit);
+    $('#arch-comp-name').value = isEdit ? it.title : '';
+    $('#arch-comp-tags').value = isEdit ? (it.tags || []).join(', ') : '';
+    $('#arch-comp-url').value = isEdit ? it.external_url || '' : '';
+    if ($('#arch-comp-provider')) $('#arch-comp-provider').value = isEdit ? it.link_provider || '' : '';
+    $('#arch-comp-code').value = isEdit ? it.extract_code || '' : '';
+    $('#arch-comp-size').value = isEdit ? it.declared_size || '' : '';
+    $('#arch-comp-body').value = isEdit ? it.body_md || '' : '';
+    $('#arch-comp-summary').value = isEdit ? it.summary || '' : '';
+    $('#arch-file-input').value = '';
+    $('#arch-dropzone-text').textContent = isEdit && it.file_name ? `当前文件：${it.file_name}（如需换文件请在详情页点上传新版本）` : '点击或拖拽文件到这里上传';
+    $('#arch-upload-status').textContent = `支持 PDF、Word、PPT、Excel、Markdown、图片、压缩包（≤ ${state.archiveMaxUploadMb} MB）`;
+
+    syncArchiveComposerUI(isEdit);
+    $('#arch-comp-overlay').classList.remove('hidden');
+    setTimeout(() => $('#arch-comp-name').focus(), 40);
+  }
+
+  function closeArchiveComposer() {
+    $('#arch-comp-overlay').classList.add('hidden');
+  }
+
+  function syncArchiveComposerUI(isEdit = false) {
+    $$('[data-arch-scope]').forEach((b) => b.classList.toggle('active', b.dataset.archScope === state.archCompScope));
+    $$('[data-arch-type]').forEach((b) => b.classList.toggle('active', b.dataset.archType === state.archCompType));
+    const shelves = getApprovedShelves();
+    if (!shelves.some((s) => Number(s.id) === Number(state.archCompShelfId))) {
+      state.archCompShelfId = shelves[0]?.id || null;
+    }
+    const shelfChips = $('#arch-comp-shelf-chips');
+    if (shelfChips) {
+      shelfChips.innerHTML = shelves.length
+        ? shelves
+            .map(
+              (s) =>
+                `<button type="button" class="chip-btn ${Number(state.archCompShelfId) === Number(s.id) ? 'active' : ''}" data-arch-comp-shelf-id="${s.id}">${esc(s.code)} ${esc(s.name)}</button>`
+            )
+            .join('')
+        : `<span class="mono-xs" style="color:var(--ink-3)">暂无已启用大库</span>`;
+    }
+
+    const tp = state.archCompType;
+    $('#arch-field-file').classList.toggle('hidden', isEdit || tp !== 'file');
+    $('#arch-field-url').classList.toggle('hidden', tp !== 'link' && tp !== 'bookmark');
+    $('#arch-field-cloud-extra').classList.toggle('hidden', tp !== 'link');
+    $('#arch-field-note').classList.toggle('hidden', tp !== 'note');
+
+    const chList = state.channels.map((c) => c.name);
+    if (!chList.includes(state.archCompChannel)) state.archCompChannel = chList[0] || '全体通用';
+    $('#arch-comp-channel-chips').innerHTML = chList
+      .map((name) => `<button type="button" class="chip-btn ${state.archCompChannel === name ? 'active' : ''}" data-arch-comp-ch="${esc(name)}">${esc(name)}</button>`)
+      .join('');
+
+    const folderSel = $('#arch-comp-folder');
+    if (folderSel) {
+      const fList = state.archiveFolders.filter((f) => f.scope === state.archCompScope);
+      if (state.archCompFolderId && !fList.some((f) => String(f.id) === String(state.archCompFolderId))) {
+        state.archCompFolderId = '';
+      }
+      folderSel.innerHTML = [
+        `<option value="">不放入文件夹（根目录）</option>`,
+        ...fList.map((f) => `<option value="${f.id}">${esc(getFolderFullPathName(f.id, fList) || f.name)} (@${esc(f.creator_name)})</option>`),
+      ].join('');
+      folderSel.value = state.archCompFolderId || '';
+    }
+
+    const linkCandidates =
+      state.archCompScope === 'personal'
+        ? allMergedMyTasks()
+        : state.allClassTasks.filter((t) => t.approval_status === 'approved').map((t) => ({ ...t, kind: 'class' }));
+    const linkSet = new Set(state.archCompLinkedTasks);
+    $('#arch-comp-tasks-chips').innerHTML = linkCandidates.length
+      ? linkCandidates
+          .slice(0, 16)
+          .map((t) => {
+            const key = `${t.kind}:${t.id}`;
+            return `<button type="button" class="chip-btn ${linkSet.has(key) ? 'active' : ''}" data-arch-link-task="${key}">${esc(t.title)}</button>`;
+          })
+          .join('')
+      : `<span class="mono-xs" style="color:var(--ink-3)">暂无可关联的 DDL 任务</span>`;
+
+    $('#arch-comp-eyebrow').textContent = isEdit ? 'EDIT ARCHIVE ENTRY' : state.archCompScope === 'personal' ? 'PERSONAL VAULT' : 'CLASS ARCHIVE';
+    $('#arch-comp-title').textContent = isEdit ? '编辑资料条目' : state.archCompScope === 'personal' ? '存入私人资料柜' : '上传 / 收录班级资料';
+    $('#arch-comp-submit-btn').textContent = isEdit ? '保存修改' : '确认收录资料';
+  }
+
+  async function uploadRawArchiveFile(file) {
+    if (!file) return null;
+    if (file.size > state.archiveMaxUploadMb * 1024 * 1024) {
+      toast(`文件超出 ${state.archiveMaxUploadMb} MB 限制，请改用「网盘大文件卡」`, true);
+      return null;
+    }
+    state.archUploading = true;
+    $('#arch-dropzone-text').textContent = `正在上传：${file.name}…`;
+    $('#arch-upload-status').textContent = `${formatBytes(file.size)} · 流式写入中`;
+    try {
+      const res = await fetch('/api/archive/upload', {
+        method: 'POST',
+        headers: {
+          'X-File-Name': encodeURIComponent(file.name),
+          'Content-Type': file.type || 'application/octet-stream',
+        },
+        body: file,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || '文件上传失败');
+      state.archUploadedFile = json;
+      $('#arch-uploaded-id').value = json.upload_id;
+      $('#arch-dropzone-text').textContent = `✓ 已就绪：${json.file_name}`;
+      $('#arch-upload-status').textContent = `${formatBytes(json.file_size)} · 上传成功`;
+      if (!$('#arch-comp-name').value.trim()) {
+        $('#arch-comp-name').value = json.file_name.replace(/\.[^.]+$/, '');
+      }
+      return json;
+    } catch (err) {
+      $('#arch-dropzone-text').textContent = '上传失败，请重试';
+      $('#arch-upload-status').textContent = err.message;
+      toast(err.message, true);
+      return null;
+    } finally {
+      state.archUploading = false;
+    }
   }
 
   // ==================== CLEAN LIGHT ARCHITECTURAL TASK DETAIL FOLIO ====================
@@ -2323,7 +3712,7 @@
 
     const cd = countdown(t.due_at);
     const done = t.status === 'done';
-    const isAdmin = state.user.role === 'admin';
+    const isAdmin = canManageChannel(t.channel);
     const isPending = t.kind === 'class' && t.approval_status === 'pending';
     const canEdit = t.kind === 'personal' || isAdmin;
     const prio = t.effective_priority || 'medium';
@@ -2332,7 +3721,7 @@
     const channelOpts =
       t.kind === 'personal'
         ? [...new Set([...state.channels.map((c) => c.name), ...PERSONAL_EXTRA_CHANNELS])]
-        : state.channels.map((c) => c.name);
+        : state.channels.map((c) => c.name).filter((cn) => canManageChannel(cn));
 
     $('#detail-folio').innerHTML = `
       <header class="folio-top-bar">
@@ -2378,7 +3767,7 @@
 
         <div class="folio-prop-grid">
           ${
-            !isPending
+            !isPending && !(isTeacher() && t.kind === 'class')
               ? `
             <div class="folio-prop-row">
               <span class="lbl">我的状态</span>
@@ -2400,7 +3789,7 @@
                 ${
                   t.kind === 'class'
                     ? `<div style="margin-top:6px;display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3)">
-                        <span>班委默认：${PRIO_CN[t.default_priority]}（你的修改只影响自己）</span>
+                        <span>发布默认：${PRIO_CN[t.default_priority]}（你的修改只影响自己）</span>
                         ${t.is_priority_overridden ? `<button type="button" style="color:var(--accent)" data-action="reset-prio" data-id="${t.id}">恢复默认</button>` : ''}
                       </div>`
                     : ''
@@ -2408,7 +3797,36 @@
               </div>
             </div>
           `
-              : ''
+              : !isPending && isTeacher() && t.kind === 'class'
+                ? `
+            <div class="folio-prop-row">
+              <span class="lbl">全班进度</span>
+              <div class="teacher-roster-drawer" style="margin-top:0">
+                <div class="teacher-roster-row">
+                  <span class="lbl signal-ink">待完成 (${(t.todo_members || []).length})：</span>
+                  ${
+                    (t.todo_members || []).length
+                      ? t.todo_members.map((m) => `<span class="teacher-stu-chip todo">${esc(m.display_name)}</span>`).join('')
+                      : `<span class="mono-xs" style="color:var(--ink-3)">全员均已完成</span>`
+                  }
+                  ${
+                    (t.todo_members || []).length
+                      ? `<button type="button" class="btn-arch quiet sm" style="margin-left:auto" data-action="teacher-copy-remind" data-id="${t.id}">复制催交名单</button>`
+                      : ''
+                  }
+                </div>
+                <div class="teacher-roster-row">
+                  <span class="lbl">已完成 (${(t.done_members || []).length})：</span>
+                  ${
+                    (t.done_members || []).length
+                      ? t.done_members.map((m) => `<span class="teacher-stu-chip done">${esc(m.display_name)}</span>`).join('')
+                      : `<span class="mono-xs" style="color:var(--ink-3)">暂无同学提交</span>`
+                  }
+                </div>
+              </div>
+            </div>
+          `
+                : ''
           }
 
           <div class="folio-prop-row">
@@ -2494,6 +3912,29 @@
             <div class="folio-note-actions">
               <button type="button" class="btn-arch sm" data-action="save-note" data-kind="${t.kind}" data-id="${t.id}">保存私人备注</button>
               <span id="folio-note-hint" class="lbl">离开输入框自动保存</span>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          (t.linked_materials || []).length
+            ? `
+          <div>
+            <div class="folio-sec-head">
+              <h3>配套参考资料 (${t.linked_materials.length})</h3>
+              <span class="lbl">点击直达资料库预览</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${t.linked_materials
+                .map(
+                  (m) => `<button type="button" class="arch-link-chip" data-action="open-archive-from-ddl" data-id="${m.id}">
+                    <span class="arch-shelf-tag" style="min-width:18px;height:16px;font-size:10px">${esc(m.shelf)}</span>
+                    <span>${esc(m.title)}</span>
+                  </button>`
+                )
+                .join('')}
             </div>
           </div>
         `
@@ -2683,6 +4124,7 @@
     $('#comp-tags').value = isEdit ? (t.tags || []).join(', ') : '';
     $('#comp-desc').value = isEdit ? t.description || '' : '';
     $('#comp-note').value = isEdit ? t.personal_note || '' : '';
+    state.compLinkedMaterials = isEdit ? (t.linked_materials || []).map((m) => Number(m.id)) : [];
 
     syncComposerUI(isEdit);
     $('#composer-overlay').classList.remove('hidden');
@@ -2734,6 +4176,22 @@
       .join('');
     $('#comp-quick-tags').innerHTML = QUICK_TAGS.map((tg) => `<button type="button" class="qtag-btn" data-quick-tag="${tg}">#${tg}</button>`).join('');
 
+    const matHost = $('#comp-materials-chips');
+    if (matHost) {
+      const candidates = state.archiveItems.filter(
+        (m) => (m.scope === 'class' && m.approval_status === 'approved') || (isPersonal && m.scope === 'personal')
+      );
+      const selected = new Set(state.compLinkedMaterials || []);
+      matHost.innerHTML = candidates.length
+        ? candidates
+            .slice(0, 18)
+            .map(
+              (m) => `<button type="button" class="chip-btn ${selected.has(m.id) ? 'active' : ''}" data-comp-mat="${m.id}">[${esc(m.shelf)}] ${esc(m.title)}</button>`
+            )
+            .join('')
+        : `<span class="mono-xs" style="color:var(--ink-3)">资料库暂无可用材料</span>`;
+    }
+
     $('#composer-eyebrow').textContent = isEdit
       ? isRange ? 'EDIT TIME BLOCK' : 'EDIT DEADLINE CUTOFF'
       : isRange ? 'NEW TIME BLOCK' : 'NEW DEADLINE CUTOFF';
@@ -2742,7 +4200,7 @@
       if (isPersonal) {
         $('#composer-title').textContent = isRange ? '新建个人时间区间' : '新建个人 DDL 截止线';
       } else {
-        const prefix = state.user.role === 'admin' ? '发布班级公共' : '提议班级公共';
+        const prefix = isStaff() ? '发布班级公共' : '提议班级公共';
         $('#composer-title').textContent = `${prefix}${isRange ? '时间区间' : ' DDL 截止线'}`;
       }
       $('#composer-submit-btn').textContent = isRange ? '写入时间区间块' : '写入 DDL 截止刻线';
@@ -2777,27 +4235,43 @@
       { label: 'DDL 专区 · 02 十字象限', hint: '2', run: () => setDdlLens('quad') },
       { label: 'DDL 专区 · 03 公共广场', hint: '3', run: () => setDdlLens('plaza') },
       { label: 'DDL 专区 · 04 流式日历', hint: '4', run: () => setDdlLens('cal') },
-      ...(state.user?.role === 'admin' ? [{ label: 'DDL 专区 · 05 班委中枢', hint: '5', run: () => setDdlLens('admin') }] : []),
-      { label: '资料集合库 · 展厅书脊', hint: 'II', run: () => setArchLens('spines') },
+      ...(isStaff() ? [{ label: 'DDL 专区 · 05 班委中枢', hint: '5', run: () => setDdlLens('admin') }] : []),
+      { label: '资料集合库 · 展厅馆藏', hint: 'II', run: () => setArchLens('spines') },
       { label: '资料集合库 · 科目抽屉', hint: 'II', run: () => setArchLens('channels') },
+      { label: '资料集合库 · 私人柜与审稿', hint: 'II', run: () => setArchLens('vault') },
+      { label: '资料集合库 · 上传 / 收录资料', hint: 'ARCHIVE', run: () => openArchiveComposer({ scope: 'class' }) },
       { label: '新建任务 / 提议公共 DDL', hint: 'N', run: () => openComposer({ scope: 'personal' }) },
       { label: '钉钉群消息智能收录', hint: 'INGEST', run: () => openDingTalkModal('parse') },
       { label: '重温新手交互式引导', hint: 'GUIDE', run: () => startOnboardingTour(true) },
       { label: `切换至${state.theme === 'day' ? '夜间模式' : '日间瓷白'}`, hint: 'THEME', run: () => applyTheme(state.theme === 'day' ? 'night' : 'day') },
     ];
     const matched = q
-      ? allMergedMyTasks()
-          .filter((t) => `${t.title} ${t.channel} ${(t.tags || []).map((x) => `#${x}`).join(' ')}`.toLowerCase().includes(q))
-          .slice(0, 8)
-          .map((t) => {
-            const cd = countdown(t.due_at);
-            return {
-              label: t.title,
-              hint: t.status === 'done' ? '已完成' : `${cd.over ? '−' : ''}${cd.num}${cd.unit}`,
-              hot: t.status === 'todo' && (cd.over || cd.urgent),
-              run: () => openDetailFolio(t.kind, t.id),
-            };
-          })
+      ? [
+          ...allMergedMyTasks()
+            .filter((t) => `${t.title} ${t.channel} ${(t.tags || []).map((x) => `#${x}`).join(' ')}`.toLowerCase().includes(q))
+            .slice(0, 6)
+            .map((t) => {
+              const cd = countdown(t.due_at);
+              return {
+                label: t.title,
+                hint: t.status === 'done' ? '已完成' : `${cd.over ? '−' : ''}${cd.num}${cd.unit}`,
+                hot: t.status === 'todo' && (cd.over || cd.urgent),
+                run: () => openDetailFolio(t.kind, t.id),
+              };
+            }),
+          ...state.archiveItems
+            .filter((m) => `${m.title} ${m.summary} ${m.channel} ${(m.tags || []).map((x) => `#${x}`).join(' ')}`.toLowerCase().includes(q))
+            .slice(0, 6)
+            .map((m) => ({
+              label: `[资料 ${m.shelf}] ${m.title}`,
+              hint: m.scope === 'personal' ? '私人柜' : m.channel,
+              hot: false,
+              run: () => {
+                setRealm('archive');
+                openArchiveDetail(m.id);
+              },
+            })),
+        ]
       : [];
     state.paletteItems = [...matched, ...cmds.filter((c) => !q || c.label.toLowerCase().includes(q))];
     state.paletteIdx = Math.min(state.paletteIdx, Math.max(0, state.paletteItems.length - 1));
@@ -2821,9 +4295,9 @@
     {
       sel: '.realm-nav',
       prefer: 'below',
-      title: '顶栏双域分离：DDL 专区 & 资料库',
+      title: '顶栏双域分离：DDL 专区 & 资料集合库',
       desc: '顶部将「I DDL 专区」与「II 资料集合库」彻底分开。切换上方大类时，底部导航栏会自动联动变成对应专区的专属子视图。',
-      tip: '日常盯作业与排期留在 I DDL 专区；二期真题与文书在 II 资料集合库。',
+      tip: '日常盯作业与排期留在 I DDL 专区；大学申请、AP学习等大库与私人资料柜在 II 资料集合库。',
     },
     {
       sel: '.horizon-band',
@@ -3044,7 +4518,7 @@
     const p = new URLSearchParams(location.search);
     const view = p.get('view');
     const allowed = ['todo', 'quad', 'plaza', 'cal'];
-    if (state.user && state.user.role === 'admin') allowed.push('admin');
+    if (state.user && isStaff()) allowed.push('admin');
     let used = false;
     if (view && allowed.includes(view)) {
       setDdlLens(view);
@@ -3074,6 +4548,11 @@
       $('[data-auth-tab="login"]').click();
       $('#login-username').value = 'admin';
       $('#login-password').value = 'admin123';
+    });
+    $('#fill-teacher-btn')?.addEventListener('click', () => {
+      $('[data-auth-tab="login"]').click();
+      $('#login-username').value = 'teacher';
+      $('#login-password').value = 'teacher123';
     });
     $('#fill-student-btn').addEventListener('click', () => {
       $('[data-auth-tab="login"]').click();
@@ -3524,6 +5003,12 @@
         if (kind === 'source') state.fSource = val;
         else if (kind === 'prio') state.fPrio = val;
         else if (kind === 'sort') state.fSort = val;
+        else if (kind === 'archtype') {
+          state.archFilterType = val;
+          closeAllArchDD();
+          renderArchiveGalleryView();
+          return;
+        }
         closeAllArchDD();
         renderTodoHorizonView();
       });
@@ -3601,7 +5086,327 @@
       const b = e.target.closest('[data-spine-idx]');
       if (!b) return;
       state.archiveActive = Number(b.dataset.spineIdx);
-      renderArchiveSpines();
+      const sid = b.dataset.shelfId;
+      if (sid) state.archFilterShelfId = sid;
+      state.archActiveClassFolderId = null;
+      renderArchiveGalleryView();
+    });
+
+    $('#arch-shelf-tabs')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-arch-shelf-id]');
+      if (!b) return;
+      state.archFilterShelfId = b.dataset.archShelfId;
+      state.archActiveClassFolderId = null;
+      if (state.archFilterShelfId !== 'all') {
+        const shelves = getApprovedShelves();
+        const idx = shelves.findIndex((s) => String(s.id) === String(state.archFilterShelfId));
+        if (idx >= 0) state.archiveActive = idx;
+      }
+      renderArchiveGalleryView();
+    });
+    $('#arch-sub-btn')?.addEventListener('click', () => {
+      state.archFilterSubOnly = !state.archFilterSubOnly;
+      renderArchiveGalleryView();
+    });
+    $('#arch-search')?.addEventListener('input', (e) => {
+      state.archFilterQuery = e.target.value;
+      renderArchiveGalleryView();
+    });
+
+    $('#arch-new-btn')?.addEventListener('click', () => openArchiveComposer({ scope: 'class' }));
+    $('#arch-new-folder-btn')?.addEventListener('click', () =>
+      openArchiveFolderModal({ scope: 'class', parentId: state.archActiveClassFolderId || null })
+    );
+    $('#arch-priv-folder-btn')?.addEventListener('click', () =>
+      openArchiveFolderModal({ scope: 'personal', parentId: state.archActivePrivFolderId || null })
+    );
+    $('#arch-ch-new-btn')?.addEventListener('click', () => openArchiveComposer({ scope: 'class' }));
+    $('#arch-private-new-btn')?.addEventListener('click', () => openArchiveComposer({ scope: 'personal' }));
+    $('#dock-arch-new-btn')?.addEventListener('click', () =>
+      openArchiveComposer({ scope: state.archLens === 'vault' ? 'personal' : 'class' })
+    );
+    $('#arch-auto-approve-toggle')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/admin/archive-settings', {
+          method: 'PATCH',
+          body: { archive_auto_approve: !state.archiveAutoApprove },
+        });
+        state.archiveAutoApprove = Boolean(res.archive_auto_approve);
+        toast(state.archiveAutoApprove ? '已开启全员上传直接公开（无需先审）' : '已切换为班委审核后上架');
+        await refreshAllData();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    // New Big Library (Shelf) Modal
+    function openArchiveShelfModal() {
+      const isAdmin = isStaff();
+      $('#arch-shelf-name').value = '';
+      $('#arch-shelf-en').value = '';
+      $('#arch-shelf-desc').value = '';
+      $('#arch-shelf-modal-title').textContent = isAdmin ? '新建资料大库' : '申请新建资料大库';
+      $('#arch-shelf-submit-btn').textContent = isAdmin ? '立即创建大库' : '提交申请';
+      $('#arch-shelf-policy-tip').textContent = isAdmin
+        ? '你是班委管理员，创建的大库将立即对外启用；同学可在库内自由创建文件夹与上传资料。'
+        : '建立新的顶层资料大库需要经过班委同意；提交后将在「03 私人与审稿」等待班委确认。';
+      $('#arch-shelf-overlay').classList.remove('hidden');
+      setTimeout(() => $('#arch-shelf-name').focus(), 40);
+    }
+    function closeArchiveShelfModal() {
+      $('#arch-shelf-overlay')?.classList.add('hidden');
+    }
+    window._openArchiveShelfModal = openArchiveShelfModal;
+    window._closeArchiveShelfModal = closeArchiveShelfModal;
+    $('#arch-new-shelf-btn')?.addEventListener('click', openArchiveShelfModal);
+    $('#arch-shelf-backdrop')?.addEventListener('click', closeArchiveShelfModal);
+    $('#arch-shelf-close-btn')?.addEventListener('click', closeArchiveShelfModal);
+    $('#arch-shelf-cancel-btn')?.addEventListener('click', closeArchiveShelfModal);
+    $('#arch-shelf-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        name: $('#arch-shelf-name').value.trim(),
+        en_label: $('#arch-shelf-en').value.trim(),
+        description: $('#arch-shelf-desc').value.trim(),
+      };
+      if (!payload.name) return toast('请填写大库名称', true);
+      try {
+        const res = await api('/api/archive/shelves', { method: 'POST', body: payload });
+        toast(res.message || '操作成功');
+        closeArchiveShelfModal();
+        await refreshAllData();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    // Folder Modal
+    function renderFolderShelfPicker() {
+      const wrap = $('#arch-folder-shelf-wrap');
+      const chips = $('#arch-folder-shelf-chips');
+      const parentVal = $('#arch-folder-parent-id')?.value;
+      const show = state.archFolderScope === 'class' && !parentVal;
+      if (wrap) wrap.classList.toggle('hidden', !show);
+      if (!show || !chips) return;
+      const shelves = getApprovedShelves();
+      if (!shelves.some((s) => Number(s.id) === Number(state.archFolderShelfId))) {
+        state.archFolderShelfId = shelves[0]?.id || null;
+      }
+      chips.innerHTML = shelves
+        .map(
+          (s) =>
+            `<button type="button" class="chip-btn ${Number(state.archFolderShelfId) === Number(s.id) ? 'active' : ''}" data-folder-shelf-id="${s.id}">${esc(s.code)} ${esc(s.name)}</button>`
+        )
+        .join('');
+    }
+    function openArchiveFolderModal(opts = {}) {
+      const f = opts.folder;
+      const isEdit = Boolean(f);
+      const parentId = isEdit ? (f.parent_id || null) : (opts.parentId || null);
+      $('#arch-folder-edit-id').value = isEdit ? f.id : '';
+      $('#arch-folder-parent-id').value = parentId ? String(parentId) : '';
+      state.archFolderScope = isEdit ? f.scope : opts.scope || 'class';
+      const approvedShelves = getApprovedShelves();
+      state.archFolderShelfId = isEdit
+        ? f.shelf_id
+        : opts.shelfId ||
+          (state.archFilterShelfId !== 'all' ? Number(state.archFilterShelfId) : approvedShelves[0]?.id || null);
+      $('#arch-folder-scope-wrap').classList.toggle('hidden', isEdit || Boolean(parentId));
+      $$('[data-folder-scope]').forEach((b) => b.classList.toggle('active', b.dataset.folderScope === state.archFolderScope));
+      const hintEl = $('#arch-folder-parent-hint');
+      if (hintEl) {
+        if (parentId && !isEdit) {
+          const pathStr = getFolderFullPathName(parentId, state.archiveFolders);
+          hintEl.textContent = `上级目录：${pathStr || '当前文件夹'}`;
+          hintEl.classList.remove('hidden');
+        } else {
+          hintEl.classList.add('hidden');
+        }
+      }
+      renderFolderShelfPicker();
+      $('#arch-folder-name').value = isEdit ? f.name : '';
+      $('#arch-folder-desc').value = isEdit ? f.description || '' : '';
+      $('#arch-folder-modal-title').textContent = isEdit
+        ? '重命名文件夹'
+        : parentId
+          ? '新建子文件夹'
+          : state.archFolderScope === 'personal'
+            ? '新建私人文件夹'
+            : '新建共享文件夹';
+      $('#arch-folder-submit-btn').textContent = isEdit ? '保存修改' : '创建文件夹';
+      $('#arch-folder-overlay').classList.remove('hidden');
+      setTimeout(() => $('#arch-folder-name').focus(), 40);
+    }
+    function closeArchiveFolderModal() {
+      $('#arch-folder-overlay')?.classList.add('hidden');
+    }
+    window._openArchiveFolderModal = openArchiveFolderModal;
+    window._closeArchiveFolderModal = closeArchiveFolderModal;
+    $('#arch-folder-backdrop')?.addEventListener('click', closeArchiveFolderModal);
+    $('#arch-folder-close-btn')?.addEventListener('click', closeArchiveFolderModal);
+    $('#arch-folder-cancel-btn')?.addEventListener('click', closeArchiveFolderModal);
+    $('#arch-folder-shelf-chips')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-folder-shelf-id]');
+      if (!b) return;
+      state.archFolderShelfId = Number(b.dataset.folderShelfId);
+      renderFolderShelfPicker();
+    });
+    $$('[data-folder-scope]').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.archFolderScope = b.dataset.folderScope;
+        $$('[data-folder-scope]').forEach((x) => x.classList.toggle('active', x.dataset.folderScope === state.archFolderScope));
+        $('#arch-folder-modal-title').textContent = state.archFolderScope === 'personal' ? '新建私人文件夹' : '新建共享文件夹';
+        renderFolderShelfPicker();
+      })
+    );
+    $('#arch-folder-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = $('#arch-folder-edit-id').value;
+      const parentVal = $('#arch-folder-parent-id')?.value;
+      const payload = {
+        name: $('#arch-folder-name').value.trim(),
+        description: $('#arch-folder-desc').value.trim(),
+        scope: state.archFolderScope,
+        shelf_id: state.archFolderScope === 'class' ? Number(state.archFolderShelfId) || null : null,
+        parent_id: parentVal ? Number(parentVal) : null,
+      };
+      if (!payload.name) return toast('请填写文件夹名称', true);
+      try {
+        if (editId) {
+          await api(`/api/archive/folders/${editId}`, { method: 'PATCH', body: payload });
+          toast('文件夹已更新');
+        } else {
+          const res = await api('/api/archive/folders', { method: 'POST', body: payload });
+          if (state.archFolderScope === 'personal') state.archActivePrivFolderId = res.id;
+          else state.archActiveClassFolderId = res.id;
+          toast(res.message || '文件夹已创建');
+        }
+        closeArchiveFolderModal();
+        await refreshAllData();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    // Archive Detail & Composer Overlays
+    $('#arch-detail-backdrop')?.addEventListener('click', closeArchiveDetail);
+    $('#arch-comp-backdrop')?.addEventListener('click', closeArchiveComposer);
+    $('#arch-comp-close-btn')?.addEventListener('click', closeArchiveComposer);
+    $('#arch-comp-cancel-btn')?.addEventListener('click', closeArchiveComposer);
+
+    $$('[data-arch-scope]').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.archCompScope = b.dataset.archScope;
+        syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+      })
+    );
+    $$('[data-arch-type]').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.archCompType = b.dataset.archType;
+        syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+      })
+    );
+    $('#arch-comp-shelf-chips')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-arch-comp-shelf-id]');
+      if (!b) return;
+      state.archCompShelfId = Number(b.dataset.archCompShelfId);
+      syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+    });
+    $('#arch-comp-channel-chips')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-arch-comp-ch]');
+      if (!b) return;
+      state.archCompChannel = b.dataset.archCompCh;
+      syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+    });
+    $('#arch-comp-tasks-chips')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-arch-link-task]');
+      if (!b) return;
+      const key = b.dataset.archLinkTask;
+      const set = new Set(state.archCompLinkedTasks || []);
+      if (set.has(key)) set.delete(key);
+      else set.add(key);
+      state.archCompLinkedTasks = Array.from(set);
+      syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+    });
+
+    const dz = $('#arch-dropzone');
+    const fileInp = $('#arch-file-input');
+    if (fileInp) {
+      fileInp.addEventListener('change', () => {
+        if (fileInp.files && fileInp.files[0]) uploadRawArchiveFile(fileInp.files[0]);
+      });
+    }
+    if (dz) {
+      dz.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dz.classList.add('drag');
+      });
+      dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag');
+        if (e.dataTransfer?.files?.[0]) uploadRawArchiveFile(e.dataTransfer.files[0]);
+      });
+    }
+
+    $('#arch-comp-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (state.archUploading) return toast('文件正在上传中，请稍候…', true);
+      const editId = $('#arch-edit-id').value;
+      const tp = state.archCompType;
+      const linkedTasks = (state.archCompLinkedTasks || []).map((k) => {
+        const [kind, id] = k.split(':');
+        return { kind, id: Number(id) };
+      });
+      const folderVal = $('#arch-comp-folder')?.value || '';
+      const payload = {
+        title: $('#arch-comp-name').value.trim(),
+        summary: $('#arch-comp-summary').value.trim(),
+        shelf_id: Number(state.archCompShelfId) || null,
+        channel: state.archCompChannel,
+        folder_id: folderVal ? Number(folderVal) : null,
+        tags: $('#arch-comp-tags').value.trim(),
+        linked_tasks: linkedTasks,
+      };
+      if (!payload.title) return toast('请填写资料标题', true);
+
+      if (!editId) {
+        payload.scope = state.archCompScope;
+        payload.item_type = tp;
+        payload.is_private = state.archCompScope === 'personal';
+        if (tp === 'file') {
+          const uid = $('#arch-uploaded-id').value;
+          if (!uid) return toast('请先选择并上传一个文件', true);
+          payload.upload_id = uid;
+        }
+      }
+      if (tp === 'link' || tp === 'bookmark') {
+        payload.external_url = $('#arch-comp-url').value.trim();
+        if (!payload.external_url) return toast('请填写有效的 http(s) 网址链接', true);
+        if (tp === 'link') {
+          payload.link_provider = $('#arch-comp-provider')?.value || '';
+          payload.extract_code = $('#arch-comp-code').value.trim();
+          payload.declared_size = $('#arch-comp-size').value.trim();
+        }
+      }
+      if (tp === 'note') {
+        payload.body_md = $('#arch-comp-body').value.trim();
+        if (!editId && !payload.body_md) return toast('请填写攻略或笔记正文', true);
+      }
+
+      try {
+        if (editId) {
+          await api(`/api/archive/${editId}`, { method: 'PATCH', body: payload });
+          toast('资料条目已更新');
+        } else {
+          const res = await api('/api/archive', { method: 'POST', body: payload });
+          toast(res.message || '资料已收录');
+        }
+        closeArchiveComposer();
+        await refreshAllData();
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
 
     // Overlays & Composer
@@ -3687,6 +5492,16 @@
       if (!parts.includes(b.dataset.quickTag)) parts.push(b.dataset.quickTag);
       inp.value = parts.join(', ');
     });
+    $('#comp-materials-chips')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-comp-mat]');
+      if (!b) return;
+      const mid = Number(b.dataset.compMat);
+      const set = new Set(state.compLinkedMaterials || []);
+      if (set.has(mid)) set.delete(mid);
+      else set.add(mid);
+      state.compLinkedMaterials = Array.from(set);
+      syncComposerUI(Boolean($('#comp-edit-id').value));
+    });
 
     $('#composer-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -3702,6 +5517,7 @@
         channel: state.compChannel,
         tags: $('#comp-tags').value.trim(),
         description: $('#comp-desc').value.trim(),
+        linked_material_ids: state.compLinkedMaterials || [],
       };
       if (!payload.title || !payload.due_at) return toast('请填写标题和时间', true);
       if (isRange && !payload.start_at) return toast('请选择时间区间的开始时间', true);
@@ -3724,7 +5540,7 @@
           payload.default_priority = state.compPrio;
           await api('/api/class-tasks', { method: 'POST', body: payload });
           toast(
-            state.user.role === 'admin'
+            isStaff()
               ? isRange ? '班级公共时间区间已发布并同步全班' : '班级公共 DDL 刻线已发布并同步全班'
               : '已提交班级公共提议，等待班委审核'
           );
@@ -3816,8 +5632,32 @@
       const act = actEl.dataset.action;
 
       if (act === 'open-detail') {
+        if (e.target.closest('[data-stop-card]') && actEl.classList.contains('teacher-class-card')) return;
         e.stopPropagation();
         openDetailFolio(actEl.dataset.kind, actEl.dataset.id);
+      } else if (act === 'teacher-toggle-roster') {
+        e.stopPropagation();
+        const tid = Number(actEl.dataset.id);
+        if (state.teacherOpenProgress.has(tid)) state.teacherOpenProgress.delete(tid);
+        else state.teacherOpenProgress.add(tid);
+        renderTodoHorizonView();
+      } else if (act === 'teacher-copy-remind') {
+        e.stopPropagation();
+        const t = findTask('class', actEl.dataset.id);
+        if (!t) return;
+        const names = (t.todo_members || []).map((m) => `@${m.display_name}`).join(' ');
+        const msg = names
+          ? `【DDL 提醒】${t.title} 将于 ${fmtFullDue(t.due_at)} 截止，目前待提交同学：${names}`
+          : `【DDL 提醒】${t.title} 已全员提交完成！`;
+        try {
+          await navigator.clipboard.writeText(msg);
+          toast('已复制未完成催交名单，可直接粘贴到钉钉群');
+        } catch {
+          toast(msg);
+        }
+      } else if (act === 'teacher-new-personal') {
+        e.stopPropagation();
+        openComposer({ scope: 'personal' });
       } else if (act === 'close-detail') closeDetailFolio();
       else if (act === 'toggle-done') {
         e.stopPropagation();
@@ -3913,9 +5753,29 @@
         }
       } else if (act === 'admin-view-member') {
         openMemberProgressFolio(Number(actEl.dataset.id), actEl.dataset.name);
-      } else if (act === 'admin-toggle-role') {
-        await api(`/api/admin/users/${actEl.dataset.id}/role`, { method: 'PATCH', body: { role: actEl.dataset.role } });
-        toast('成员权限已更新');
+      } else if (act === 'admin-toggle-role' || act === 'admin-set-role') {
+        const nextRole = actEl.dataset.role;
+        await api(`/api/admin/users/${actEl.dataset.id}/role`, { method: 'PATCH', body: { role: nextRole } });
+        toast(
+          nextRole === 'lead'
+            ? '已设为「项目负责人」，请在下方勾选他负责的项目/频道'
+            : `已将成员身份切换为「${roleLabel(nextRole)}」`
+        );
+        await refreshAllData();
+        loadAndRenderAdminStudio();
+      } else if (act === 'admin-toggle-lead-ch') {
+        const uid = Number(actEl.dataset.id);
+        const ch = actEl.dataset.ch;
+        const member = (state.adminMembers || []).find((m) => m.id === uid);
+        const cur = new Set(member?.managed_channels || []);
+        if (cur.has(ch)) cur.delete(ch);
+        else cur.add(ch);
+        await api(`/api/admin/users/${uid}/role`, {
+          method: 'PATCH',
+          body: { role: 'lead', managed_channels: Array.from(cur) },
+        });
+        toast(`已更新 ${member?.display_name || '负责人'} 的负责项目`);
+        await refreshAllData();
         loadAndRenderAdminStudio();
       } else if (act === 'admin-reset-pwd') {
         const pwd = window.prompt(`为「${actEl.dataset.name}」设置新密码（至少 6 位）：`, '123456');
@@ -3926,6 +5786,187 @@
         } catch (err) {
           toast(err.message, true);
         }
+      } else if (act === 'open-archive-item') {
+        openArchiveDetail(Number(actEl.dataset.id));
+      } else if (act === 'open-archive-from-ddl') {
+        const mid = Number(actEl.dataset.id);
+        closeDetailFolio();
+        setRealm('archive');
+        openArchiveDetail(mid);
+      } else if (act === 'close-arch-detail') {
+        closeArchiveDetail();
+      } else if (act === 'arch-new-in-ch') {
+        openArchiveComposer({ scope: 'class', channel: actEl.dataset.ch });
+      } else if (act === 'arch-copy-code') {
+        try {
+          await navigator.clipboard.writeText(actEl.dataset.code || '');
+          toast(`已复制提取码：${actEl.dataset.code}`);
+        } catch {
+          toast(`提取码：${actEl.dataset.code}`);
+        }
+      } else if (act === 'arch-report-broken') {
+        actEl.disabled = true;
+        const itemId = Number(actEl.dataset.id);
+        const res = await api(`/api/archive/${itemId}/report-broken`, { method: 'POST', body: {} });
+        toast(res.already_reported ? '你已反馈过该链接失效，无需重复提交' : '已记录失效反馈，班委与上传者将看到提醒');
+        await refreshAllData();
+        openArchiveDetail(itemId);
+      } else if (act === 'arch-unreport-broken') {
+        actEl.disabled = true;
+        const itemId = Number(actEl.dataset.id);
+        await api(`/api/archive/${itemId}/report-broken`, { method: 'DELETE' });
+        toast('已取消失效反馈');
+        await refreshAllData();
+        openArchiveDetail(itemId);
+      } else if (act === 'arch-clear-broken') {
+        actEl.disabled = true;
+        const itemId = Number(actEl.dataset.id);
+        await api(`/api/archive/${itemId}`, { method: 'PATCH', body: { clear_broken_reports: true } });
+        toast('已清除该条资料的失效反馈提醒');
+        await refreshAllData();
+        if (state.archDetailId === itemId) openArchiveDetail(itemId);
+      } else if (act === 'arch-go-vault') {
+        setArchLens('vault');
+      } else if (act === 'arch-apply-tpl') {
+        const dtVal = $('#arch-tpl-date')?.value;
+        if (!dtVal) return toast('请先选择目标基准日期', true);
+        try {
+          const res = await api(`/api/archive/${actEl.dataset.id}/apply-template`, {
+            method: 'POST',
+            body: { target_date: dtVal },
+          });
+          toast(`已生成 ${res.created_count} 条个人 DDL 至「01 刻线待办」`);
+          closeArchiveDetail();
+          await refreshAllData();
+          setDdlLens('todo');
+        } catch (err) {
+          toast(err.message, true);
+        }
+      } else if (act === 'arch-approve') {
+        await api(`/api/archive/${actEl.dataset.id}`, { method: 'PATCH', body: { approval_status: 'approved' } });
+        toast('已审核通过并上架到班级资料库');
+        await refreshAllData();
+      } else if (act === 'arch-reject') {
+        await api(`/api/archive/${actEl.dataset.id}`, { method: 'DELETE' });
+        if (state.archDetailId === Number(actEl.dataset.id)) closeArchiveDetail();
+        toast('已驳回并移除该投稿');
+        await refreshAllData();
+      } else if (act === 'arch-toggle-pin') {
+        const item = state.archiveItems.find((x) => x.id === Number(actEl.dataset.id));
+        if (!item) return;
+        await api(`/api/archive/${item.id}`, { method: 'PATCH', body: { is_pinned: !item.is_pinned } });
+        toast(item.is_pinned ? '已取消置顶' : '已置顶为精品资料');
+        await refreshAllData();
+      } else if (act === 'arch-edit') {
+        const item = state.archiveItems.find((x) => x.id === Number(actEl.dataset.id));
+        if (item) openArchiveComposer({ item });
+      } else if (act === 'arch-delete') {
+        if (!state.archConfirmDelete) {
+          state.archConfirmDelete = true;
+          renderArchiveDetailFolio();
+          return;
+        }
+        await api(`/api/archive/${actEl.dataset.id}`, { method: 'DELETE' });
+        closeArchiveDetail();
+        toast('资料已删除');
+        await refreshAllData();
+      } else if (act === 'arch-toggle-ver-form') {
+        state.archVersionMode = !state.archVersionMode;
+        renderArchiveDetailFolio();
+      } else if (act === 'arch-submit-ver') {
+        const item = state.archiveItems.find((x) => x.id === Number(actEl.dataset.id));
+        if (!item) return;
+        const changeNote = $('#arch-ver-note')?.value.trim() || '';
+        const body = { change_note: changeNote };
+        try {
+          if (item.item_type === 'file') {
+            const f = $('#arch-ver-file')?.files?.[0];
+            if (!f) return toast('请选择要上传的新版本文件', true);
+            const receipt = await uploadRawArchiveFile(f);
+            if (!receipt) return;
+            body.upload_id = receipt.upload_id;
+          } else if (item.item_type === 'note') {
+            body.body_md = $('#arch-ver-body')?.value.trim() || '';
+            if (!body.body_md) return toast('修订正文不能为空', true);
+          } else {
+            body.external_url = $('#arch-ver-url')?.value.trim() || '';
+            body.extract_code = $('#arch-ver-code')?.value.trim() || '';
+            if (!body.external_url) return toast('请输入更新后的链接', true);
+          }
+          const res = await api(`/api/archive/${item.id}/versions`, { method: 'POST', body });
+          state.archVersionMode = false;
+          toast(`已发布修订版本 v${res.version_num}`);
+          await refreshAllData();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      } else if (act === 'jump-task-from-arch') {
+        const kind = actEl.dataset.kind;
+        const tid = Number(actEl.dataset.id);
+        closeArchiveDetail();
+        setRealm('ddl');
+        openDetailFolio(kind, tid);
+      } else if (act === 'arch-view-mode') {
+        const mode = actEl.dataset.mode === 'ledger' ? 'ledger' : 'spines';
+        if (actEl.dataset.scope === 'personal') {
+          state.archPrivBrowseMode = mode;
+          localStorage.setItem('meridian_arch_priv_browse_mode', mode);
+          renderArchiveVaultView();
+        } else {
+          state.archBrowseMode = mode;
+          localStorage.setItem('meridian_arch_browse_mode', mode);
+          renderArchiveGalleryView();
+        }
+      } else if (act === 'arch-open-folder') {
+        const fid = Number(actEl.dataset.id);
+        if (actEl.dataset.scope === 'personal') {
+          state.archActivePrivFolderId = fid;
+          renderArchiveVaultView();
+        } else {
+          state.archActiveClassFolderId = fid;
+          renderArchiveGalleryView();
+        }
+      } else if (act === 'arch-close-folder') {
+        if (actEl.dataset.scope === 'personal') {
+          state.archActivePrivFolderId = null;
+          renderArchiveVaultView();
+        } else {
+          state.archActiveClassFolderId = null;
+          renderArchiveGalleryView();
+        }
+      } else if (act === 'arch-new-subfolder') {
+        if (window._openArchiveFolderModal) {
+          window._openArchiveFolderModal({
+            scope: actEl.dataset.scope || 'class',
+            parentId: Number(actEl.dataset.parentId),
+          });
+        }
+      } else if (act === 'arch-new-in-folder') {
+        openArchiveComposer({ scope: actEl.dataset.scope || 'class', folderId: Number(actEl.dataset.fid) });
+      } else if (act === 'arch-rename-folder') {
+        const f = state.archiveFolders.find((x) => x.id === Number(actEl.dataset.id));
+        if (f && window._openArchiveFolderModal) window._openArchiveFolderModal({ folder: f });
+      } else if (act === 'arch-delete-folder') {
+        const fid = Number(actEl.dataset.id);
+        const f = state.archiveFolders.find((x) => x.id === fid);
+        if (!f || !window.confirm(`删除文件夹「${f.name}」？（文件夹内的资料不会被删除，将回到根目录）`)) return;
+        await api(`/api/archive/folders/${fid}`, { method: 'DELETE' });
+        if (state.archActiveClassFolderId === fid) state.archActiveClassFolderId = null;
+        if (state.archActivePrivFolderId === fid) state.archActivePrivFolderId = null;
+        toast('文件夹已移除');
+        await refreshAllData();
+      } else if (act === 'arch-open-new-shelf') {
+        window._openArchiveShelfModal?.();
+      } else if (act === 'arch-approve-shelf') {
+        await api(`/api/archive/shelves/${actEl.dataset.id}`, { method: 'PATCH', body: { approval_status: 'approved' } });
+        toast('已同意建立该资料大库并生效');
+        await refreshAllData();
+      } else if (act === 'arch-delete-shelf') {
+        const sname = actEl.dataset.name;
+        if (sname && !window.confirm(`确定删除大库「${sname}」？（库内资料不会被删掉，但需重新归类大库）`)) return;
+        await api(`/api/archive/shelves/${actEl.dataset.id}`, { method: 'DELETE' });
+        toast(sname ? `已删除大库「${sname}」` : '已驳回/撤回建库申请');
+        await refreshAllData();
       }
     });
 
@@ -3976,22 +6017,34 @@
       if (e.key === 'Escape') {
         if (state.paletteOpen) closePalette();
         else if (!$('#dingtalk-overlay').classList.contains('hidden')) closeDingTalkModal();
+        else if (!$('#arch-shelf-overlay')?.classList.contains('hidden')) window._closeArchiveShelfModal?.();
+        else if (!$('#arch-folder-overlay')?.classList.contains('hidden')) window._closeArchiveFolderModal?.();
+        else if (!$('#arch-comp-overlay').classList.contains('hidden')) closeArchiveComposer();
         else if (!$('#composer-overlay').classList.contains('hidden')) closeComposer();
         else if (!$('#member-overlay').classList.contains('hidden')) closeMemberFolio();
+        else if (state.archDetailId) closeArchiveDetail();
         else if (state.detailRef) closeDetailFolio();
         else closeSeal();
         return;
       }
-      if (typing || e.metaKey || e.ctrlKey || e.altKey || state.paletteOpen || !$('#composer-overlay').classList.contains('hidden') || !$('#dingtalk-overlay').classList.contains('hidden')) return;
+      if (typing || e.metaKey || e.ctrlKey || e.altKey || state.paletteOpen || !$('#composer-overlay').classList.contains('hidden') || !$('#arch-comp-overlay').classList.contains('hidden') || !$('#arch-folder-overlay')?.classList.contains('hidden') || !$('#arch-shelf-overlay')?.classList.contains('hidden') || !$('#dingtalk-overlay').classList.contains('hidden')) return;
       if (state.realm === 'ddl') {
         if (e.key === '1') setDdlLens('todo');
         else if (e.key === '2') setDdlLens('quad');
         else if (e.key === '3') setDdlLens('plaza');
         else if (e.key === '4') setDdlLens('cal');
-        else if (e.key === '5' && state.user.role === 'admin') setDdlLens('admin');
+        else if (e.key === '5' && isStaff()) setDdlLens('admin');
         else if (e.key === 'n' || e.key === 'N') {
           e.preventDefault();
           openComposer({ scope: state.ddlLens === 'plaza' ? 'class' : 'personal' });
+        }
+      } else if (state.realm === 'archive') {
+        if (e.key === '1') setArchLens('spines');
+        else if (e.key === '2') setArchLens('channels');
+        else if (e.key === '3') setArchLens('vault');
+        else if (e.key === 'n' || e.key === 'N') {
+          e.preventDefault();
+          openArchiveComposer({ scope: state.archLens === 'vault' ? 'personal' : 'class' });
         }
       }
       if (e.key === '/') {

@@ -127,6 +127,15 @@
             <span class="mono-dim">admin</span>
             <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M7 4l6 6-6 6"/></svg>
           </button>
+          <button type="button" id="fill-teacher-btn" class="demo-row-btn">
+            <span class="demo-seal" style="background:var(--signal);color:#fff;border-color:var(--signal)">张</span>
+            <span class="demo-row-info">
+              <strong>张老师</strong>
+              <span class="lbl">老师 · 教务督学视角</span>
+            </span>
+            <span class="mono-dim">teacher</span>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M7 4l6 6-6 6"/></svg>
+          </button>
           <button type="button" id="fill-student-btn" class="demo-row-btn">
             <span class="demo-seal">陈</span>
             <span class="demo-row-info">
@@ -224,7 +233,7 @@
         <button type="button" class="realm-tab" data-realm="archive">
           <span class="realm-roman">II</span>
           <span>资料集合库</span>
-          <span class="phase-chip">二期</span>
+          <span class="phase-chip" id="archive-pending-nav-chip">二期</span>
         </button>
       </nav>
     </header>
@@ -242,12 +251,12 @@
             <header class="lens-head">
               <div class="todo-mast">
                 <div id="todo-eyebrow" class="todo-date-line">2026 年 12 月 15 日 · 星期二</div>
-                <h1>刻线待办</h1>
+                <h1 id="todo-main-title">刻线待办</h1>
               </div>
-              <div class="todo-summary" role="status" aria-label="待办概况">
-                <span><strong id="stat-todo">0</strong> 件待办</span>
-                <span><strong id="stat-urgent">0</strong> 件 48 小时内截止</span>
-                <span><strong id="stat-done">0</strong> 件已完成</span>
+              <div id="todo-summary-bar" class="todo-summary" role="status" aria-label="待办概况">
+                <span><strong id="stat-todo">0</strong> <em id="stat-todo-lbl" style="font-style:normal">件待办</em></span>
+                <span><strong id="stat-urgent">0</strong> <em id="stat-urgent-lbl" style="font-style:normal">件 48 小时内截止</em></span>
+                <span><strong id="stat-done">0</strong> <em id="stat-done-lbl" style="font-style:normal">件已完成</em></span>
               </div>
             </header>
 
@@ -623,27 +632,71 @@
         </section>
       </div>
 
-      <!-- ==================== REALM II: 资料集合库 (Independent Top-Level Realm!) ==================== -->
+      <!-- ==================== REALM II: 资料集合库 (Phase II Active Workspace!) ==================== -->
       <div id="realm-archive" class="realm-container hidden">
 
-        <!-- Archive Sub-View 01: 展厅书脊 -->
+        <!-- Archive Sub-View 01: 展厅书脊 + 实时馆藏列表 -->
         <section id="arch-view-spines" class="lens-view">
           <div class="canvas-wrap">
             <header class="lens-head">
               <div>
-                <div class="lbl signal-ink">II · 01 / ARCHIVE GALLERY · PHASE II CONCEPT</div>
+                <div class="lbl signal-ink">II · 01 / ARCHIVE GALLERY · 班级资料集合库</div>
                 <div class="lens-title-row">
-                  <h1>藏品，尚在装订。</h1>
-                  <span class="lens-sub">与 DDL 专区完全独立的第二个顶层大类 · 悬停或点击任意书脊展开规划馆藏</span>
+                  <h1>资料集合库</h1>
+                  <span class="lens-sub">按大库与文件夹协同沉淀资料 · 新建大库需班委同意，文件夹与小文件/网盘链接自由创建</span>
                 </div>
               </div>
-              <div class="archive-stamp">
-                <span class="lbl signal-ink">二期规划 · 概念展厅</span>
-                <div class="mono-xs" style="margin-top:4px;color:var(--ink-2)">本期暂不开放文件上传</div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <button type="button" id="arch-new-shelf-btn" class="btn-arch quiet">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 3v14M9 4v13M14 5v12M2 17h16"/></svg>
+                  <span id="arch-new-shelf-lbl">+ 申请新建大库</span>
+                </button>
+                <button type="button" id="arch-new-folder-btn" class="btn-arch quiet">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M2.5 4.5h5l2 2h8v9h-15z"/></svg>
+                  <span>+ 新建文件夹</span>
+                </button>
+                <button type="button" id="arch-new-btn" class="btn-arch solid">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
+                  <span>上传 / 收录资料</span>
+                </button>
               </div>
             </header>
 
             <div id="archive-spines" class="archive-spines"></div>
+
+            <!-- Archive Filter & Search Bar -->
+            <div class="filter-strip arch-filter-strip" style="margin-top:24px">
+              <div class="filter-left">
+                <div class="seg-tabs" id="arch-shelf-tabs"></div>
+                <span class="strip-sep"></span>
+                <button type="button" id="arch-sub-btn" class="sub-chip active" aria-pressed="true">仅看已订阅科目</button>
+              </div>
+
+              <div class="filter-right">
+                <div class="inline-search">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 3h10v10H3zM13 13l5 5"/></svg>
+                  <input type="search" id="arch-search" placeholder="搜索资料名、#标签、上传者" aria-label="搜索资料库" />
+                </div>
+                <div class="arch-dd" data-dd="archtype">
+                  <button type="button" class="arch-dd-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="arch-dd-k">形态</span>
+                    <span class="arch-dd-v" id="dd-val-archtype">全部</span>
+                    <svg class="arch-dd-chev" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg>
+                  </button>
+                  <div class="arch-dd-menu hidden" role="listbox">
+                    <button type="button" class="arch-dd-opt active" data-dd-opt="archtype" data-val="all" data-lbl="全部"><span>全部形态</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="archtype" data-val="file" data-lbl="站内文件"><span>站内直传文件</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="archtype" data-val="link" data-lbl="网盘大文件"><span>网盘大文件卡</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="archtype" data-val="note" data-lbl="攻略笔记"><span>攻略 / 模板</span><i>✓</i></button>
+                    <button type="button" class="arch-dd-opt" data-dd-opt="archtype" data-val="bookmark" data-lbl="网址书签"><span>常用网址书签</span><i>✓</i></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="arch-broken-banner" class="hidden" style="margin-top:16px"></div>
+            <div id="arch-folder-bar" class="arch-folder-section"></div>
+            <div id="archive-list-host" class="arch-card-grid"></div>
           </div>
         </section>
 
@@ -655,68 +708,70 @@
                 <div class="lbl accent-ink">II · 02 / SUBJECT DRAWERS · SYNCED WITH DDL CHANNELS</div>
                 <div class="lens-title-row">
                   <h1>科目资料抽屉</h1>
-                  <span class="lens-sub">与 DDL 专区的科目频道实时同构：订阅哪些科目，二期就自动挂载对应资料柜</span>
+                  <span class="lens-sub">与 DDL 专区的科目频道实时同构 · 点击条目直达预览，或快速往对应科目上传材料</span>
                 </div>
               </div>
+              <button type="button" id="arch-ch-new-btn" class="btn-arch solid">
+                <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
+                <span>上传资料</span>
+              </button>
             </header>
             <div id="archive-channel-drawers" class="arch-drawer-grid"></div>
           </div>
         </section>
 
-        <!-- Archive Sub-View 03: 建造路线 -->
-        <section id="arch-view-roadmap" class="lens-view hidden">
+        <!-- Archive Sub-View 03: 私人资料柜 & 投稿审核台 -->
+        <section id="arch-view-vault" class="lens-view hidden">
           <div class="canvas-wrap">
             <header class="lens-head">
               <div>
-                <div class="lbl">II · 03 / CONSTRUCTION ROADMAP</div>
+                <div class="lbl signal-ink">II · 03 / PERSONAL VAULT & REVIEW DESK</div>
                 <div class="lens-title-row">
-                  <h1>资料库建造路线</h1>
-                  <span class="lens-sub">从 DDL 协同走向「DDL × 资料双向挂接」的完整班级知识库</span>
+                  <h1>私人资料柜 · 审稿台</h1>
+                  <span class="lens-sub">个人文书初稿与成绩单严格防窥隔离 · 班级共享投稿在此审核与管理</span>
                 </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <button type="button" id="arch-priv-folder-btn" class="btn-arch quiet">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M2.5 4.5h5l2 2h8v9h-15z"/></svg>
+                  <span>+ 新建私人文件夹</span>
+                </button>
+                <button type="button" id="arch-private-new-btn" class="btn-arch solid">
+                  <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
+                  <span>存入私人资料</span>
+                </button>
               </div>
             </header>
 
-            <div class="archive-principles">
-              <div class="arch-prin-col">
-                <div class="lbl">原则 01</div>
-                <h3>与科目频道同构</h3>
-                <p>资料库沿用 DDL 专区的全部科目频道。你订阅了 AP 微积分与美本申请，打开资料库就直达对应真题与文书抽屉。</p>
-              </div>
-              <div class="arch-prin-col">
-                <div class="lbl">原则 02</div>
-                <h3>与 DDL 双向挂接</h3>
-                <p>每份 PDF 试卷、Brag Sheet 模板或作业规范都能直接挂接在具体 DDL 上；点开待办详情，所需材料已在手边。</p>
-              </div>
-              <div class="arch-prin-col">
-                <div class="lbl">原则 03</div>
-                <h3>署名与版本留痕</h3>
-                <p>每次上传补充笔记与错题都自动保留署名和修订版本，班委可置顶精品、归档旧稿，绝不覆盖同学贡献。</p>
-              </div>
+            <div class="privacy-notice-bar hatch" style="margin-top:20px">
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 9h12v8H4zM7 9V4h6v5M10 12v2"/></svg>
+              <span>防窥铁律：放入「私人资料柜」的文书初稿、Brag Sheet、成绩单与笔记，<strong>仅你本人可看与下载</strong>，其他同学与班委均无法访问。</span>
             </div>
 
-            <div class="archive-roadmap">
-              <div class="lbl" id="archive-roadmap-title" style="margin-bottom:26px">冠军班 · 三期演进规划</div>
-              <div class="roadmap-track">
-                <div class="roadmap-line"></div>
-                <div class="roadmap-step">
-                  <i class="dia solid signal-ink"></i>
-                  <div class="lbl" style="margin-top:14px">一期 · 已交付</div>
-                  <h4>DDL 协同专区</h4>
-                  <p>刻线待办、引力时间地平线、十字象限、公共广场、流式拖拽日历与单任务隐私隔离。</p>
-                </div>
-                <div class="roadmap-step">
-                  <i class="dia paper-fill"></i>
-                  <div class="lbl" style="margin-top:14px">二期 · 装订中</div>
-                  <h4>资料集合库</h4>
-                  <p>多格式网盘式归档、按科目频道分柜、与具体 DDL 双向关联挂接。</p>
-                </div>
-                <div class="roadmap-step">
-                  <i class="dia paper-fill"></i>
-                  <div class="lbl" style="margin-top:14px">三期 · 规划中</div>
-                  <h4>全文检索与协作批注</h4>
-                  <p>PDF/文档跨科目全文检索、文书互评旁批与考前一键打包复习包。</p>
-                </div>
+            <div class="plaza-grid" style="margin-top:24px">
+              <div>
+                <header class="aside-rule-head">
+                  <h2>我的私人资料柜</h2>
+                  <span id="arch-private-count-lbl" class="lbl">0 件</span>
+                </header>
+                <div id="arch-priv-folder-bar" class="arch-folder-section" style="margin-top:14px"></div>
+                <div id="arch-private-host" class="arch-card-grid single-col" style="margin-top:14px"></div>
               </div>
+
+              <aside class="plaza-aside">
+                <header class="aside-rule-head">
+                  <h2 id="arch-review-aside-title">投稿与共享管理</h2>
+                  <span id="arch-pending-count-lbl" class="lbl">0 待审</span>
+                </header>
+                <div id="arch-admin-auto-box" class="comp-privacy-row hidden" style="margin:14px 0 18px;border-color:var(--line-2);background:var(--sheet)">
+                  <div class="comp-privacy-copy">
+                    <strong>全员上传直接公开（无需先审）</strong>
+                    <small>开启后全班同学都能直接传资料公开，班委可随时置顶精品或删除不合适的内容。</small>
+                  </div>
+                  <button type="button" id="arch-auto-approve-toggle" class="rect-toggle on" role="switch" aria-checked="true" aria-label="全员资料直接公开"><span></span></button>
+                </div>
+                <div id="arch-review-list" style="margin-top:14px"></div>
+              </aside>
             </div>
           </div>
         </section>
@@ -727,7 +782,7 @@
     <nav id="dock-ddl" class="vernier-dock" aria-label="DDL 专区子视图">
       <button type="button" class="vd-btn active" data-ddl-lens="todo" title="刻线待办 · 快捷键 1">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2.5 5h15M2.5 10h15M2.5 15h10"/></svg>
-        <span class="vd-no">01</span><span>刻线待办</span>
+        <span class="vd-no">01</span><span id="dock-ddl-todo-lbl">刻线待办</span>
       </button>
       <button type="button" class="vd-btn" data-ddl-lens="quad" title="十字象限 · 快捷键 2">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M10 2v16M2 10h16"/><rect x="13" y="4" width="3" height="3" fill="currentColor" stroke="none"/></svg>
@@ -744,7 +799,7 @@
       </button>
       <button type="button" id="dock-admin-btn" class="vd-btn hidden" data-ddl-lens="admin" title="班委中枢 · 快捷键 5">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M3 6h14M3 14h14"/><rect x="6" y="4" width="3" height="4" fill="currentColor" stroke="none"/><rect x="11" y="12" width="3" height="4" fill="currentColor" stroke="none"/></svg>
-        <span class="vd-no">05</span><span>班委中枢</span>
+        <span class="vd-no">05</span><span id="dock-ddl-admin-lbl">班委中枢</span>
       </button>
       <button type="button" id="dock-new-btn" class="vd-add" title="新建任务 / 提议公共 DDL · 快捷键 N">
         <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
@@ -756,18 +811,23 @@
     <nav id="dock-archive" class="vernier-dock hidden" aria-label="资料集合库子视图">
       <button type="button" class="vd-btn active" data-arch-lens="spines">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 3v14M8 5v12M12 4v13M15 6l2 11M2 17h16"/></svg>
-        <span class="vd-no">01</span><span>展厅书脊</span>
+        <span class="vd-no">01</span><span>展厅馆藏</span>
       </button>
       <button type="button" class="vd-btn" data-arch-lens="channels">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><rect x="3" y="3" width="6" height="6"/><rect x="11" y="3" width="6" height="6"/><rect x="3" y="11" width="6" height="6"/><rect x="11" y="11" width="6" height="6"/></svg>
         <span class="vd-no">02</span><span>科目抽屉</span>
       </button>
-      <button type="button" class="vd-btn" data-arch-lens="roadmap">
-        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M3 10h14"/><rect x="3" y="8" width="4" height="4" fill="currentColor" stroke="none"/><rect x="13" y="8" width="4" height="4"/></svg>
-        <span class="vd-no">03</span><span>建造路线</span>
+      <button type="button" class="vd-btn" data-arch-lens="vault">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M4 9h12v8H4zM7 9V5h6v4"/></svg>
+        <span class="vd-no">03</span><span>私人与审稿</span>
+        <span id="dock-arch-pending-badge" class="vd-badge hidden">0</span>
       </button>
-      <button type="button" id="dock-back-ddl-btn" class="vd-add">
-        <span>返回 DDL →</span>
+      <button type="button" id="dock-arch-new-btn" class="vd-add" title="上传文件 / 登记网盘 / 发布攻略">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"><path d="M10 3v14M3 10h14"/></svg>
+        <span>收录</span>
+      </button>
+      <button type="button" id="dock-back-ddl-btn" class="vd-btn" title="切换回 DDL 专区">
+        <span>← DDL</span>
       </button>
     </nav>
   </div>
@@ -879,6 +939,11 @@
           <button type="button" id="comp-privacy-toggle" class="rect-toggle" role="switch" aria-checked="false" aria-label="开启隐私模式"><span></span></button>
         </div>
 
+        <div class="field-block" id="comp-materials-wrap">
+          <span class="lbl">关联资料库材料（可选 · 点开任务时直达配套真题或模板）</span>
+          <div id="comp-materials-chips" class="chip-strip arch-link-strip"></div>
+        </div>
+
         <label class="field-block">
           <span class="lbl">任务说明 / 要求（列表页默认隐藏，点开详情可见）</span>
           <textarea id="comp-desc" class="field" rows="3" placeholder="写明提交要求、范围、字数或注意事项…"></textarea>
@@ -892,6 +957,250 @@
         <footer class="composer-foot">
           <button type="button" id="composer-cancel-btn" class="btn-arch quiet">取消</button>
           <button type="submit" id="composer-submit-btn" class="btn-arch solid">确认写入时间线</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 3B. ARCHIVE DETAIL FOLIO ==================== -->
+  <div id="arch-detail-overlay" class="folio-overlay hidden">
+    <div id="arch-detail-backdrop" class="folio-backdrop"></div>
+    <article id="arch-detail-folio" class="detail-folio arch-detail-folio" role="dialog" aria-modal="true" aria-label="资料详情与预览"></article>
+  </div>
+
+  <!-- ==================== 4B. ARCHIVE COMPOSER / UPLOAD MODAL ==================== -->
+  <div id="arch-comp-overlay" class="modal-overlay hidden">
+    <div id="arch-comp-backdrop" class="folio-backdrop"></div>
+    <div class="composer-sheet" role="dialog" aria-modal="true" aria-label="上传或收录资料">
+      <header class="composer-head">
+        <div>
+          <div id="arch-comp-eyebrow" class="lbl signal-ink">NEW ARCHIVE ENTRY</div>
+          <h2 id="arch-comp-title">上传 / 收录资料</h2>
+        </div>
+        <button type="button" id="arch-comp-close-btn" class="sq-btn" aria-label="关闭">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"/></svg>
+        </button>
+      </header>
+      <form id="arch-comp-form" class="composer-body">
+        <input type="hidden" id="arch-edit-id" />
+        <input type="hidden" id="arch-uploaded-id" />
+
+        <div id="arch-comp-scope-wrap" class="comp-scope-row">
+          <button type="button" class="comp-scope-btn active" data-arch-scope="class">
+            <i class="dia solid"></i>
+            <div>
+              <strong>班级共享资料</strong>
+              <small id="arch-class-scope-sub">发布或投稿给订阅本学科的全体同学</small>
+            </div>
+          </button>
+          <button type="button" class="comp-scope-btn" data-arch-scope="personal">
+            <i class="dia"></i>
+            <div>
+              <strong>私人资料柜（防窥）</strong>
+              <small>仅本人可见，用于保存文书初稿、Brag Sheet 与成绩单</small>
+            </div>
+          </button>
+        </div>
+
+        <div class="field-block" id="arch-comp-type-wrap">
+          <span class="lbl">资料形态（小文件直接传 · 大文件放网盘 / 钉钉云盘）</span>
+          <div class="arch-type-grid" id="arch-comp-type-row">
+            <button type="button" class="arch-type-btn active" data-arch-type="file">
+              <strong>站内小文件</strong>
+              <small id="arch-type-file-hint">≤ 25MB 直接传上去</small>
+            </button>
+            <button type="button" class="arch-type-btn" data-arch-type="link">
+              <strong>网盘 / 钉钉云盘</strong>
+              <small>大文件外链 + 提取码</small>
+            </button>
+            <button type="button" class="arch-type-btn" data-arch-type="note">
+              <strong>攻略 / 模板</strong>
+              <small>站内图文或时间线</small>
+            </button>
+            <button type="button" class="arch-type-btn" data-arch-type="bookmark">
+              <strong>常用网址</strong>
+              <small>官网报名与工具书签</small>
+            </button>
+          </div>
+        </div>
+
+        <label class="field-block">
+          <span class="lbl">资料标题 *</span>
+          <input type="text" id="arch-comp-name" class="field field-title" placeholder="例如：2024 AP 物理 C 电磁学 FRQ 真题与评分细则" required />
+        </label>
+
+        <div class="field-grid-2">
+          <div class="field-block">
+            <span class="lbl">所属资料大库</span>
+            <div class="chip-strip" id="arch-comp-shelf-chips"></div>
+          </div>
+          <label class="field-block">
+            <span class="lbl">标签（逗号/空格分隔）</span>
+            <input type="text" id="arch-comp-tags" class="field" placeholder="如：FRQ, 真题, 模板" />
+          </label>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field-block">
+            <span class="lbl">所属科目频道</span>
+            <div id="arch-comp-channel-chips" class="chip-strip"></div>
+          </div>
+          <label class="field-block">
+            <span class="lbl">所属文件夹（可选）</span>
+            <select id="arch-comp-folder" class="field"></select>
+          </label>
+        </div>
+
+        <!-- File upload dropzone -->
+        <div id="arch-field-file" class="field-block">
+          <span class="lbl">选择上传文件（≤ <span id="arch-max-mb-lbl">25</span> MB · PDF 与图片支持站内直接预览）</span>
+          <label class="arch-dropzone" id="arch-dropzone">
+            <input type="file" id="arch-file-input" class="sr-only-input" />
+            <div id="arch-dropzone-text">点击或拖拽文件到这里上传</div>
+            <div id="arch-upload-status" class="mono-xs" style="color:var(--ink-3);margin-top:4px">支持 PDF、Word、PPT、Excel、Markdown、图片、压缩包</div>
+          </label>
+        </div>
+
+        <!-- Cloud link / bookmark fields -->
+        <div id="arch-field-url" class="hidden">
+          <label class="field-block">
+            <span class="lbl">网址 / 网盘或钉钉云盘分享链接 *</span>
+            <input type="url" id="arch-comp-url" class="field mono-field" placeholder="粘贴钉钉云盘 / 夸克 / 百度 / 123云盘 / 官网链接…" />
+          </label>
+          <div id="arch-field-cloud-extra" class="field-grid-3" style="margin-top:10px">
+            <label class="field-block">
+              <span class="lbl">云盘平台</span>
+              <select id="arch-comp-provider" class="field">
+                <option value="">自动识别链接</option>
+                <option value="dingtalk">钉钉云盘</option>
+                <option value="quark">夸克网盘</option>
+                <option value="baidu">百度网盘</option>
+                <option value="123pan">123云盘</option>
+                <option value="feishu">飞书云盘</option>
+                <option value="onedrive">OneDrive</option>
+                <option value="aliyun">阿里云盘</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span class="lbl">提取码（可选）</span>
+              <input type="text" id="arch-comp-code" class="field mono-field" placeholder="例如：2026" maxlength="32" />
+            </label>
+            <label class="field-block">
+              <span class="lbl">文件大小标注（可选）</span>
+              <input type="text" id="arch-comp-size" class="field mono-field" placeholder="例如：1.84 GB" maxlength="32" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Markdown note body -->
+        <label id="arch-field-note" class="field-block hidden">
+          <span class="lbl">攻略 / 笔记正文（支持基础 Markdown 标题、加粗、列表、行内代码）</span>
+          <textarea id="arch-comp-body" class="field" rows="6" placeholder="写下操作步骤、注意事项、评分细则要点或文书思路…"></textarea>
+        </label>
+
+        <label class="field-block">
+          <span class="lbl">一句话简介（展示在资料卡片上）</span>
+          <input type="text" id="arch-comp-summary" class="field" placeholder="说明适用范围、年份或使用提示…" />
+        </label>
+
+        <div class="field-block" id="arch-comp-tasks-wrap">
+          <span class="lbl">关联到具体 DDL 任务（可选 · 反向在待办详情页中直接展示）</span>
+          <div id="arch-comp-tasks-chips" class="chip-strip arch-link-strip"></div>
+        </div>
+
+        <footer class="composer-foot">
+          <button type="button" id="arch-comp-cancel-btn" class="btn-arch quiet">取消</button>
+          <button type="submit" id="arch-comp-submit-btn" class="btn-arch solid">确认收录资料</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 4C. ARCHIVE FOLDER MODAL ==================== -->
+  <div id="arch-folder-overlay" class="modal-overlay hidden">
+    <div id="arch-folder-backdrop" class="folio-backdrop"></div>
+    <div class="composer-sheet" style="width:min(480px,94vw)" role="dialog" aria-modal="true" aria-label="新建或编辑文件夹">
+      <header class="composer-head">
+        <div>
+          <div class="lbl signal-ink">ARCHIVE FOLDER</div>
+          <h2 id="arch-folder-modal-title">新建文件夹</h2>
+        </div>
+        <button type="button" id="arch-folder-close-btn" class="sq-btn" aria-label="关闭">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"/></svg>
+        </button>
+      </header>
+      <form id="arch-folder-form" class="composer-body">
+        <input type="hidden" id="arch-folder-edit-id" />
+        <input type="hidden" id="arch-folder-parent-id" />
+        <div id="arch-folder-parent-hint" class="mono-xs hidden" style="padding:8px 10px;background:var(--paper);border:1px solid var(--line);color:var(--ink-2)"></div>
+        <div id="arch-folder-scope-wrap" class="comp-scope-row">
+          <button type="button" class="comp-scope-btn active" data-folder-scope="class">
+            <i class="dia solid"></i>
+            <div>
+              <strong>共享文件夹</strong>
+              <small>全班可见，大家都能往里放资料</small>
+            </div>
+          </button>
+          <button type="button" class="comp-scope-btn" data-folder-scope="personal">
+            <i class="dia"></i>
+            <div>
+              <strong>私人文件夹</strong>
+              <small>放进我的私人资料柜，严格防窥</small>
+            </div>
+          </button>
+        </div>
+        <div class="field-block" id="arch-folder-shelf-wrap">
+          <span class="lbl">所属资料大库</span>
+          <div class="chip-strip" id="arch-folder-shelf-chips"></div>
+        </div>
+        <label class="field-block">
+          <span class="lbl">文件夹名称 *</span>
+          <input type="text" id="arch-folder-name" class="field field-title" placeholder="例如：AP 物理实验模板 / 美本选校草稿夹" maxlength="40" required />
+        </label>
+        <label class="field-block">
+          <span class="lbl">文件夹说明（可选）</span>
+          <input type="text" id="arch-folder-desc" class="field" placeholder="简单说明这个文件夹里放什么资料…" maxlength="200" />
+        </label>
+        <footer class="composer-foot">
+          <button type="button" id="arch-folder-cancel-btn" class="btn-arch quiet">取消</button>
+          <button type="submit" id="arch-folder-submit-btn" class="btn-arch solid">创建文件夹</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 4D. ARCHIVE BIG LIBRARY (SHELF) MODAL ==================== -->
+  <div id="arch-shelf-overlay" class="modal-overlay hidden">
+    <div id="arch-shelf-backdrop" class="folio-backdrop"></div>
+    <div class="composer-sheet" style="width:min(480px,94vw)" role="dialog" aria-modal="true" aria-label="申请或新建资料大库">
+      <header class="composer-head">
+        <div>
+          <div class="lbl signal-ink">ARCHIVE LIBRARY · 班委审批制</div>
+          <h2 id="arch-shelf-modal-title">申请新建资料大库</h2>
+        </div>
+        <button type="button" id="arch-shelf-close-btn" class="sq-btn" aria-label="关闭">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M4 4l12 12M16 4L4 16"/></svg>
+        </button>
+      </header>
+      <form id="arch-shelf-form" class="composer-body">
+        <div class="privacy-notice-bar hatch" style="padding:10px 12px;font-size:12px">
+          <span id="arch-shelf-policy-tip">建立新的顶层资料大库需要经过班委同意；建好后大家可在库内自由创建文件夹与上传资料。</span>
+        </div>
+        <label class="field-block">
+          <span class="lbl">大库名称 *</span>
+          <input type="text" id="arch-shelf-name" class="field field-title" placeholder="例如：标化冲刺 / 竞赛资源" maxlength="24" required />
+        </label>
+        <label class="field-block">
+          <span class="lbl">英文副标题（可选）</span>
+          <input type="text" id="arch-shelf-en" class="field mono-field" placeholder="例如：COMPETITIONS" maxlength="24" />
+        </label>
+        <label class="field-block">
+          <span class="lbl">大库定位说明（可选）</span>
+          <textarea id="arch-shelf-desc" class="field" rows="3" placeholder="说明这个大库主要用来汇总哪一类班级资料…" maxlength="200"></textarea>
+        </label>
+        <footer class="composer-foot">
+          <button type="button" id="arch-shelf-cancel-btn" class="btn-arch quiet">取消</button>
+          <button type="submit" id="arch-shelf-submit-btn" class="btn-arch solid">提交申请</button>
         </footer>
       </form>
     </div>

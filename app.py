@@ -12,16 +12,41 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sqlite3
 from pathlib import Path
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlparse
 
+from archive import (
+    INLINE_PREVIEW_EXTS,
+    add_archive_version,
+    apply_archive_template,
+    can_view_item,
+    create_archive_folder,
+    create_archive_item,
+    create_archive_shelf,
+    delete_archive_folder,
+    delete_archive_item,
+    delete_archive_shelf,
+    get_linked_materials_map,
+    list_archive_payload,
+    report_archive_broken,
+    stream_upload_to_disk,
+    sync_links_for_task,
+    unreport_archive_broken,
+    update_archive_folder,
+    update_archive_item,
+    update_archive_shelf,
+)
 from db import (
     BASE_DIR,
     binding_code_hash,
+    can_manage_channel,
     get_channels,
     get_conn,
+    get_managed_channels,
     get_setting,
+    get_uploads_dir,
     hash_password,
     init_db,
+    is_staff,
     now_iso,
     serialize_user,
     set_setting,
@@ -43,8 +68,9 @@ SITE_URL = os.environ.get("SITE_URL", "https://aiforus.cv").rstrip("/")  # 社�
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")  # 本模块对外地址，如 https://ddl.aiforus.cv
 SSO_SECRET = os.environ.get("SSO_SECRET", "")  # 站长登记模块时发的专用登录密钥
 SSO_MODE = bool(SSO_SECRET)
-# 论坛里哪些群组的成员算班委（逗号分隔）；论坛管理员始终算班委。每次登录按论坛重新判定。
+# 论坛里哪些群组的成员算班委/老师（逗号分隔）；论坛管理员始终算班委。每次登录按论坛重新判定。
 ADMIN_GROUPS = {g.strip() for g in os.environ.get("ADMIN_GROUPS", "").split(",") if g.strip()}
+TEACHER_GROUPS = {g.strip() for g in os.environ.get("TEACHER_GROUPS", "").split(",") if g.strip()}
 NONCE_COOKIE = "champion_ddl_nonce"
 COOKIE_SECURE = "; Secure" if PUBLIC_URL.startswith("https://") else ""
 if COOKIE_SECURE:
@@ -166,8 +192,12 @@ class DDLHandler(BaseHTTPRequestHandler):
 
     def end_headers(self):
         # 不允许别的网站把本站放进 iframe（防点击劫持：被嵌入的页面发出的请求 Origin 仍是本站）
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        if getattr(self, "_allow_sameorigin_frame", False):
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'self'; script-src 'none'")
+        else:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         super().end_headers()
 
     # ---------- Helpers ----------
@@ -236,8 +266,8 @@ class DDLHandler(BaseHTTPRequestHandler):
         user = self.require_auth(conn)
         if not user:
             return None
-        if user["role"] != "admin":
-            self.send_error_json("需要班委/管理员权限", 403)
+        if not is_staff(user):
+            self.send_error_json("需要老师或班委权限", 403)
             return None
         return user
 
@@ -346,8 +376,15 @@ class DDLHandler(BaseHTTPRequestHandler):
             return self.handle_my_tasks()
         if path == "/api/class-tasks":
             return self.handle_list_class_tasks()
+        if path == "/api/archive":
+            return self.handle_list_archive()
+        m = re.fullmatch(r"/api/archive/items/(\d+)/file", path)
+        if m:
+            return self.handle_serve_archive_file(int(m.group(1)), qs)
         if path == "/api/admin/settings":
             return self.handle_admin_get_settings()
+        if path == "/api/admin/archive-settings":
+            return self.handle_admin_get_archive_settings()
         if path == "/api/admin/dingtalk-settings":
             return self.handle_admin_get_dingtalk_settings()
         if path == "/api/integrations/logs":
@@ -383,6 +420,23 @@ class DDLHandler(BaseHTTPRequestHandler):
             return self.handle_create_class_task()
         if path == "/api/personal-tasks":
             return self.handle_create_personal_task()
+        if path == "/api/archive/upload":
+            return self.handle_upload_archive_file()
+        if path == "/api/archive/shelves":
+            return self.handle_create_archive_shelf()
+        if path == "/api/archive/folders":
+            return self.handle_create_archive_folder()
+        if path == "/api/archive":
+            return self.handle_create_archive_item()
+        m = re.fullmatch(r"/api/archive/(\d+)/versions", path)
+        if m:
+            return self.handle_add_archive_version(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/(\d+)/report-broken", path)
+        if m:
+            return self.handle_report_archive_broken(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/(\d+)/apply-template", path)
+        if m:
+            return self.handle_apply_archive_template(int(m.group(1)))
         if path == "/api/integrations/parse":
             return self.handle_parse_dingtalk()
         if path == "/api/integrations/commit":
@@ -417,8 +471,19 @@ class DDLHandler(BaseHTTPRequestHandler):
             return self.handle_update_preferences()
         if path == "/api/admin/settings":
             return self.handle_admin_update_settings()
+        if path == "/api/admin/archive-settings":
+            return self.handle_admin_update_archive_settings()
         if path == "/api/admin/dingtalk-settings":
             return self.handle_admin_update_dingtalk_settings()
+        m = re.fullmatch(r"/api/archive/shelves/(\d+)", path)
+        if m:
+            return self.handle_update_archive_shelf(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/folders/(\d+)", path)
+        if m:
+            return self.handle_update_archive_folder(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/(\d+)", path)
+        if m:
+            return self.handle_update_archive_item(int(m.group(1)))
         m = re.fullmatch(r"/api/class-tasks/(\d+)", path)
         if m:
             return self.handle_update_class_task(int(m.group(1)))
@@ -440,6 +505,18 @@ class DDLHandler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personal-tasks/(\d+)", path)
         if m:
             return self.handle_delete_personal_task(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/shelves/(\d+)", path)
+        if m:
+            return self.handle_delete_archive_shelf(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/folders/(\d+)", path)
+        if m:
+            return self.handle_delete_archive_folder(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/(\d+)/report-broken", path)
+        if m:
+            return self.handle_unreport_archive_broken(int(m.group(1)))
+        m = re.fullmatch(r"/api/archive/(\d+)", path)
+        if m:
+            return self.handle_delete_archive_item(int(m.group(1)))
         m = re.fullmatch(r"/api/admin/channels/(\d+)", path)
         if m:
             return self.handle_admin_delete_channel(int(m.group(1)))
@@ -554,6 +631,18 @@ class DDLHandler(BaseHTTPRequestHandler):
     def handle_logout(self):
         return self.send_json({"ok": True}, extra_headers=[self.build_session_cookie_header("", max_age=0)])
 
+    def _count_pending_class_tasks(self, conn, user_row) -> int:
+        if is_staff(user_row):
+            return conn.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'").fetchone()[0]
+        managed = get_managed_channels(user_row)
+        if not managed:
+            return 0
+        ph = ",".join("?" for _ in managed)
+        return conn.execute(
+            f"SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending' AND channel IN ({ph})",
+            managed,
+        ).fetchone()[0]
+
     def handle_auth_me(self):
         conn = get_conn()
         try:
@@ -567,11 +656,7 @@ class DDLHandler(BaseHTTPRequestHandler):
                         "login_url": "/login" if SSO_MODE else None,
                     }
                 )
-            pending_count = 0
-            if user["role"] == "admin":
-                pending_count = conn.execute(
-                    "SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'"
-                ).fetchone()[0]
+            pending_count = self._count_pending_class_tasks(conn, user)
             member_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             return self.send_json(
                 {
@@ -643,16 +728,26 @@ class DDLHandler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
-    def _enrich_class_tasks(self, conn, user_row, include_pending: bool = False) -> list[dict]:
+    def _enrich_class_tasks(self, conn, user_row, include_pending: bool = False, mat_map: dict | None = None) -> list[dict]:
         user_info = serialize_user(user_row)
         subs = set(user_info["subscribed_channels"])
         mandatory = {c["name"] for c in get_channels(conn) if c["is_mandatory"]}
-        total_members = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        staff = is_staff(user_row)
+        managed = set(get_managed_channels(user_row))
+        total_members = conn.execute("SELECT COUNT(*) FROM users WHERE role != 'teacher'").fetchone()[0]
+        if total_members <= 0:
+            total_members = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if mat_map is None:
+            mat_map = get_linked_materials_map(conn, user_row["id"])
 
         if include_pending:
-            if user_row["role"] == "admin":
+            if staff:
                 where_clause = "1=1"
                 params = ()
+            elif managed:
+                ch_ph = ",".join("?" for _ in managed)
+                where_clause = f"(ct.approval_status = 'approved' OR ct.created_by = ? OR ct.channel IN ({ch_ph}))"
+                params = (user_row["id"], *managed)
             else:
                 where_clause = "(ct.approval_status = 'approved' OR ct.created_by = ?)"
                 params = (user_row["id"],)
@@ -665,11 +760,12 @@ class DDLHandler(BaseHTTPRequestHandler):
             SELECT
                 ct.*,
                 u.display_name AS creator_name,
+                u.role AS creator_role,
                 ov.status AS user_status,
                 ov.custom_priority AS custom_priority,
                 ov.personal_note AS personal_note,
-                (SELECT COUNT(*) FROM user_task_overrides o WHERE o.class_task_id = ct.id AND o.status = 'done') AS done_count,
-                (SELECT COUNT(*) FROM user_task_overrides o WHERE o.class_task_id = ct.id AND o.status = 'ignored') AS ignored_count
+                (SELECT COUNT(*) FROM user_task_overrides o JOIN users uu ON uu.id = o.user_id WHERE o.class_task_id = ct.id AND o.status = 'done' AND uu.role != 'teacher') AS done_count,
+                (SELECT COUNT(*) FROM user_task_overrides o JOIN users uu ON uu.id = o.user_id WHERE o.class_task_id = ct.id AND o.status = 'ignored' AND uu.role != 'teacher') AS ignored_count
             FROM class_tasks ct
             LEFT JOIN users u ON u.id = ct.created_by
             LEFT JOIN user_task_overrides ov ON ov.class_task_id = ct.id AND ov.user_id = ?
@@ -679,6 +775,27 @@ class DDLHandler(BaseHTTPRequestHandler):
             (user_row["id"], *params),
         ).fetchall()
 
+        student_rows = []
+        student_subs: dict[int, set[str]] = {}
+        ov_map: dict[tuple[int, int], str] = {}
+        if (staff or managed) and rows:
+            student_rows = conn.execute(
+                "SELECT id, username, display_name, role, subscribed_channels FROM users WHERE role != 'teacher' ORDER BY id ASC"
+            ).fetchall()
+            for sr in student_rows:
+                try:
+                    s_list = json.loads(sr["subscribed_channels"] or "[]")
+                    student_subs[sr["id"]] = set(s_list) if isinstance(s_list, list) else set()
+                except Exception:
+                    student_subs[sr["id"]] = set()
+            tids = [r["id"] for r in rows]
+            ph = ",".join("?" for _ in tids)
+            for orow in conn.execute(
+                f"SELECT class_task_id, user_id, status FROM user_task_overrides WHERE class_task_id IN ({ph})",
+                tids,
+            ).fetchall():
+                ov_map[(orow["class_task_id"], orow["user_id"])] = orow["status"]
+
         result = []
         for r in rows:
             status = r["user_status"] or "todo"
@@ -686,32 +803,50 @@ class DDLHandler(BaseHTTPRequestHandler):
             effective_prio = custom_prio if custom_prio in VALID_PRIORITIES else r["default_priority"]
             active_total = max(1, total_members - (r["ignored_count"] or 0))
             is_subscribed = (r["channel"] in subs) or (r["channel"] in mandatory)
-            result.append(
-                {
-                    "id": r["id"],
-                    "kind": "class",
-                    "title": r["title"],
-                    "description": r["description"],
-                    "personal_note": r["personal_note"] or "",
-                    "start_at": r["start_at"] if "start_at" in r.keys() else None,
-                    "due_at": r["due_at"],
-                    "channel": r["channel"],
-                    "tags": split_tags(r["tags"] if "tags" in r.keys() else ""),
-                    "default_priority": r["default_priority"],
-                    "custom_priority": custom_prio,
-                    "effective_priority": effective_prio,
-                    "is_priority_overridden": custom_prio in VALID_PRIORITIES,
-                    "status": status,
-                    "approval_status": r["approval_status"],
-                    "created_by": r["created_by"],
-                    "creator_name": r["creator_name"] or "班委",
-                    "created_at": r["created_at"],
-                    "updated_at": r["updated_at"],
-                    "is_subscribed": is_subscribed,
-                    "done_count": r["done_count"] or 0,
-                    "active_member_count": active_total,
-                }
-            )
+            item = {
+                "id": r["id"],
+                "kind": "class",
+                "title": r["title"],
+                "description": r["description"],
+                "personal_note": r["personal_note"] or "",
+                "start_at": r["start_at"] if "start_at" in r.keys() else None,
+                "due_at": r["due_at"],
+                "channel": r["channel"],
+                "tags": split_tags(r["tags"] if "tags" in r.keys() else ""),
+                "default_priority": r["default_priority"],
+                "custom_priority": custom_prio,
+                "effective_priority": effective_prio,
+                "is_priority_overridden": custom_prio in VALID_PRIORITIES,
+                "status": status,
+                "approval_status": r["approval_status"],
+                "created_by": r["created_by"],
+                "creator_name": r["creator_name"] or "班委",
+                "creator_role": r["creator_role"] or "admin",
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+                "is_subscribed": is_subscribed,
+                "done_count": r["done_count"] or 0,
+                "active_member_count": active_total,
+                "linked_materials": mat_map.get(("class", r["id"]), []),
+            }
+            if staff or r["channel"] in managed:
+                done_m = []
+                todo_m = []
+                ch = r["channel"]
+                for sr in student_rows:
+                    if ch in mandatory or ch in student_subs.get(sr["id"], ()):
+                        ost = ov_map.get((r["id"], sr["id"]), "todo")
+                        m_obj = {"id": sr["id"], "display_name": sr["display_name"], "username": sr["username"]}
+                        if ost == "done":
+                            done_m.append(m_obj)
+                        elif ost != "ignored":
+                            todo_m.append(m_obj)
+                item["done_members"] = done_m
+                item["todo_members"] = todo_m
+                if done_m or todo_m:
+                    item["done_count"] = len(done_m)
+                    item["active_member_count"] = max(1, len(done_m) + len(todo_m))
+            result.append(item)
         return result
 
     # ---------- 给社团主站的只读摘要（签名请求，不是本站用户会话） ----------
@@ -834,7 +969,8 @@ class DDLHandler(BaseHTTPRequestHandler):
             user = self.require_auth(conn)
             if not user:
                 return
-            class_tasks = self._enrich_class_tasks(conn, user, include_pending=False)
+            mat_map = get_linked_materials_map(conn, user["id"])
+            class_tasks = self._enrich_class_tasks(conn, user, include_pending=False, mat_map=mat_map)
             personal_rows = conn.execute(
                 """
                 SELECT * FROM personal_tasks
@@ -863,15 +999,12 @@ class DDLHandler(BaseHTTPRequestHandler):
                     "created_at": r["created_at"],
                     "updated_at": r["updated_at"],
                     "is_subscribed": True,
+                    "linked_materials": mat_map.get(("personal", r["id"]), []),
                 }
                 for r in personal_rows
             ]
 
-            pending_count = 0
-            if user["role"] == "admin":
-                pending_count = conn.execute(
-                    "SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'"
-                ).fetchone()[0]
+            pending_count = self._count_pending_class_tasks(conn, user)
 
             return self.send_json(
                 {
@@ -921,7 +1054,7 @@ class DDLHandler(BaseHTTPRequestHandler):
             if default_priority not in VALID_PRIORITIES:
                 return self.send_error_json("重要等级无效", 400)
 
-            approval_status = "approved" if user["role"] == "admin" else "pending"
+            approval_status = "approved" if can_manage_channel(user, channel) else "pending"
             ts = now_iso()
             cur = conn.execute(
                 """
@@ -931,6 +1064,8 @@ class DDLHandler(BaseHTTPRequestHandler):
                 """,
                 (title, description, start_at, due_at, channel, tags, default_priority, approval_status, user["id"], ts, ts),
             )
+            if "linked_material_ids" in data:
+                sync_links_for_task(conn, "class", cur.lastrowid, data.get("linked_material_ids"), user)
             conn.commit()
             return self.send_json(
                 {
@@ -949,12 +1084,14 @@ class DDLHandler(BaseHTTPRequestHandler):
             return
         conn = get_conn()
         try:
-            user = self.require_admin(conn)
+            user = self.require_auth(conn)
             if not user:
                 return
             existing = conn.execute("SELECT * FROM class_tasks WHERE id = ?", (task_id,)).fetchone()
             if not existing:
                 return self.send_error_json("公共任务不存在", 404)
+            if not can_manage_channel(user, existing["channel"]):
+                return self.send_error_json("仅主班委、老师或该项目负责人可编辑", 403)
 
             updates = []
             params = []
@@ -990,6 +1127,8 @@ class DDLHandler(BaseHTTPRequestHandler):
 
             if "channel" in data:
                 ch = str(data["channel"]).strip() or "全体通用"
+                if not can_manage_channel(user, ch):
+                    return self.send_error_json("无权将任务调整到非自己负责的项目频道", 403)
                 updates.append("channel = ?")
                 params.append(ch)
 
@@ -1016,6 +1155,9 @@ class DDLHandler(BaseHTTPRequestHandler):
                 params.append(now_iso())
                 params.append(task_id)
                 conn.execute(f"UPDATE class_tasks SET {', '.join(updates)} WHERE id = ?", params)
+            if "linked_material_ids" in data:
+                sync_links_for_task(conn, "class", task_id, data.get("linked_material_ids"), user)
+            if updates or "linked_material_ids" in data:
                 conn.commit()
 
             return self.send_json({"ok": True})
@@ -1032,9 +1174,10 @@ class DDLHandler(BaseHTTPRequestHandler):
             if not existing:
                 return self.send_error_json("任务不存在", 404)
             is_owner_pending = existing["created_by"] == user["id"] and existing["approval_status"] == "pending"
-            if user["role"] != "admin" and not is_owner_pending:
-                return self.send_error_json("仅班委可删除全员 DDL", 403)
+            if not can_manage_channel(user, existing["channel"]) and not is_owner_pending:
+                return self.send_error_json("仅主班委、老师或该项目负责人可删除全员 DDL", 403)
             conn.execute("DELETE FROM class_tasks WHERE id = ?", (task_id,))
+            conn.execute("DELETE FROM archive_task_links WHERE task_kind = 'class' AND task_id = ?", (task_id,))
             conn.commit()
             return self.send_json({"ok": True})
         finally:
@@ -1143,6 +1286,8 @@ class DDLHandler(BaseHTTPRequestHandler):
                 """,
                 (user["id"], title, description, personal_note, start_at, due_at, channel, tags, priority, is_private, ts, ts),
             )
+            if "linked_material_ids" in data:
+                sync_links_for_task(conn, "personal", cur.lastrowid, data.get("linked_material_ids"), user)
             conn.commit()
             return self.send_json({"id": cur.lastrowid, "ok": True}, status=201)
         finally:
@@ -1231,6 +1376,9 @@ class DDLHandler(BaseHTTPRequestHandler):
                 params.append(now_iso())
                 params.extend([task_id, user["id"]])
                 conn.execute(f"UPDATE personal_tasks SET {', '.join(updates)} WHERE id = ? AND user_id = ?", params)
+            if "linked_material_ids" in data:
+                sync_links_for_task(conn, "personal", task_id, data.get("linked_material_ids"), user)
+            if updates or "linked_material_ids" in data:
                 conn.commit()
             return self.send_json({"ok": True})
         finally:
@@ -1243,10 +1391,365 @@ class DDLHandler(BaseHTTPRequestHandler):
             if not user:
                 return
             cur = conn.execute("DELETE FROM personal_tasks WHERE id = ? AND user_id = ?", (task_id, user["id"]))
-            conn.commit()
             if cur.rowcount == 0:
                 return self.send_error_json("个人任务不存在", 404)
+            conn.execute("DELETE FROM archive_task_links WHERE task_kind = 'personal' AND task_id = ?", (task_id,))
+            conn.commit()
             return self.send_json({"ok": True})
+        finally:
+            conn.close()
+
+    # ---------- Phase II Archive Handlers ----------
+
+    def handle_list_archive(self):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            return self.send_json(list_archive_payload(conn, user))
+        finally:
+            conn.close()
+
+    def handle_upload_archive_file(self):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                return self.send_error_json("请求头 Content-Length 无效", 400)
+            raw_name = self.headers.get("X-File-Name", "material.bin")
+            mime_hint = self.headers.get("Content-Type", "")
+            try:
+                receipt = stream_upload_to_disk(conn, self.rfile, length, raw_name, mime_hint, user["id"])
+                return self.send_json(receipt, status=201)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_create_archive_item(self):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                res = create_archive_item(conn, data, user)
+                return self.send_json(res, status=201)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_update_archive_item(self, item_id: int):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(update_archive_item(conn, item_id, data, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_add_archive_version(self, item_id: int):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(add_archive_version(conn, item_id, data, user), status=201)
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_report_archive_broken(self, item_id: int):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(report_archive_broken(conn, item_id, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+        finally:
+            conn.close()
+
+    def handle_unreport_archive_broken(self, item_id: int):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(unreport_archive_broken(conn, item_id, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+        finally:
+            conn.close()
+
+    def handle_apply_archive_template(self, item_id: int):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                res = apply_archive_template(conn, item_id, user, data.get("target_date", ""))
+                return self.send_json(res, status=201)
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_delete_archive_item(self, item_id: int):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(delete_archive_item(conn, item_id, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
+        finally:
+            conn.close()
+
+    def handle_serve_archive_file(self, item_id: int, qs: dict):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            item = conn.execute("SELECT * FROM archive_items WHERE id = ?", (item_id,)).fetchone()
+            if not item or not can_view_item(item, user):
+                return self.send_error_json("资料不存在或无权访问", 404)
+
+            ver_id_raw = (qs.get("version_id") or [""])[0].strip()
+            if ver_id_raw.isdigit():
+                ver = conn.execute(
+                    "SELECT * FROM archive_versions WHERE id = ? AND item_id = ?",
+                    (int(ver_id_raw), item_id),
+                ).fetchone()
+                if not ver:
+                    return self.send_error_json("指定版本不存在", 404)
+                stored_name = ver["stored_name"]
+                file_name = ver["file_name"]
+                file_mime = ver["file_mime"]
+            else:
+                stored_name = item["stored_name"]
+                file_name = item["file_name"]
+                file_mime = item["file_mime"]
+
+            if not stored_name:
+                return self.send_error_json("该条目没有可下载的站内文件", 404)
+
+            uploads_dir = get_uploads_dir().resolve()
+            target = (uploads_dir / stored_name).resolve()
+            if not target.is_relative_to(uploads_dir) or not target.is_file():
+                return self.send_error_json("文件不存在或已被清理", 404)
+
+            force_download = (qs.get("download") or [""])[0] == "1"
+            ext = os.path.splitext(file_name or stored_name)[1].lower()
+            can_inline = (ext in INLINE_PREVIEW_EXTS) and not force_download
+            disposition = "inline" if can_inline else "attachment"
+            ascii_fallback = re.sub(r"[^A-Za-z0-9_.-]+", "_", file_name or "file") or "file"
+            utf8_name = quote(file_name or "file")
+
+            mime = file_mime or "application/octet-stream"
+            if mime.startswith("text/") and "charset=" not in mime:
+                mime += "; charset=utf-8"
+
+            if not can_inline or (qs.get("preview") or [""])[0] == "1":
+                conn.execute("UPDATE archive_items SET download_count = download_count + 1 WHERE id = ?", (item_id,))
+                conn.commit()
+
+            size = target.stat().st_size
+            self._allow_sameorigin_frame = can_inline
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(size))
+            self.send_header(
+                "Content-Disposition",
+                f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_name}',
+            )
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "private, max-age=300")
+            self.end_headers()
+            with open(target, "rb") as fp:
+                while True:
+                    chunk = fp.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        finally:
+            conn.close()
+
+    def handle_admin_get_archive_settings(self):
+        conn = get_conn()
+        try:
+            user = self.require_admin(conn)
+            if not user:
+                return
+            return self.send_json(
+                {"archive_auto_approve": get_setting(conn, "archive_auto_approve", "1") == "1"}
+            )
+        finally:
+            conn.close()
+
+    def handle_admin_update_archive_settings(self):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_admin(conn)
+            if not user:
+                return
+            if "archive_auto_approve" in data:
+                set_setting(conn, "archive_auto_approve", "1" if data["archive_auto_approve"] else "0")
+                conn.commit()
+            return self.send_json(
+                {
+                    "ok": True,
+                    "archive_auto_approve": get_setting(conn, "archive_auto_approve", "1") == "1",
+                }
+            )
+        finally:
+            conn.close()
+
+    def handle_create_archive_shelf(self):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(create_archive_shelf(conn, data, user), status=201)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_update_archive_shelf(self, shelf_id: int):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(update_archive_shelf(conn, shelf_id, data, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_delete_archive_shelf(self, shelf_id: int):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(delete_archive_shelf(conn, shelf_id, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
+        finally:
+            conn.close()
+
+    def handle_create_archive_folder(self):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(create_archive_folder(conn, data, user), status=201)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_update_archive_folder(self, folder_id: int):
+        data = self.read_json_body()
+        if data is None:
+            return
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(update_archive_folder(conn, folder_id, data, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
+            except ValueError as exc:
+                return self.send_error_json(str(exc), 400)
+        finally:
+            conn.close()
+
+    def handle_delete_archive_folder(self, folder_id: int):
+        conn = get_conn()
+        try:
+            user = self.require_auth(conn)
+            if not user:
+                return
+            try:
+                return self.send_json(delete_archive_folder(conn, folder_id, user))
+            except LookupError as exc:
+                return self.send_error_json(str(exc), 404)
+            except PermissionError as exc:
+                return self.send_error_json(str(exc), 403)
         finally:
             conn.close()
 
@@ -1260,7 +1763,9 @@ class DDLHandler(BaseHTTPRequestHandler):
                 return
             members = [
                 serialize_user(r)
-                for r in conn.execute("SELECT * FROM users ORDER BY role ASC, id ASC").fetchall()
+                for r in conn.execute(
+                    "SELECT * FROM users ORDER BY CASE role WHEN 'teacher' THEN 0 WHEN 'admin' THEN 1 WHEN 'lead' THEN 2 ELSE 3 END, id ASC"
+                ).fetchall()
             ]
             return self.send_json(
                 {
@@ -1349,7 +1854,7 @@ class DDLHandler(BaseHTTPRequestHandler):
 
     def handle_admin_update_role(self, target_user_id: int):
         if SSO_MODE:
-            return self.send_error_json("班委由论坛群组决定，请在论坛后台调整群组成员", 409)
+            return self.send_error_json("班委与老师身份由论坛群组决定，请在论坛后台调整群组成员", 409)
         data = self.read_json_body()
         if data is None:
             return
@@ -1358,12 +1863,27 @@ class DDLHandler(BaseHTTPRequestHandler):
             user = self.require_admin(conn)
             if not user:
                 return
-            role = str(data.get("role", "")).strip()
-            if role not in ("admin", "member"):
+            target = conn.execute("SELECT * FROM users WHERE id = ?", (target_user_id,)).fetchone()
+            if not target:
+                return self.send_error_json("成员不存在", 404)
+            role = str(data.get("role", target["role"])).strip()
+            if role not in ("admin", "teacher", "lead", "member"):
                 return self.send_error_json("角色无效", 400)
-            if target_user_id == user["id"] and role != "admin":
-                return self.send_error_json("不能取消自己的管理员权限", 400)
-            conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, target_user_id))
+            if target_user_id == user["id"] and role not in ("admin", "teacher"):
+                return self.send_error_json("不能取消自己的全局管理权限", 400)
+            valid_channels = {c["name"] for c in get_channels(conn)}
+            if role == "lead":
+                if "managed_channels" in data:
+                    raw_mc = data.get("managed_channels")
+                    if not isinstance(raw_mc, list):
+                        return self.send_error_json("负责项目列表格式无效", 400)
+                    clean_mc = [str(c).strip() for c in raw_mc if str(c).strip() in valid_channels]
+                else:
+                    clean_mc = get_managed_channels(target)
+                mc_json = json.dumps(list(dict.fromkeys(clean_mc)), ensure_ascii=False)
+            else:
+                mc_json = "[]"
+            conn.execute("UPDATE users SET role = ?, managed_channels = ? WHERE id = ?", (role, mc_json, target_user_id))
             conn.commit()
             return self.send_json({"ok": True})
         finally:
@@ -1707,7 +2227,12 @@ class DDLHandler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(info.get("nonce", ""), nonce):
             return self.send_text(400, "登录已过期，请回到首页重新登录。")
         groups = {g.strip() for g in info.get("groups", "").split(",") if g.strip()}
-        role = "admin" if info.get("admin") == "true" or groups & ADMIN_GROUPS else "member"
+        if groups & TEACHER_GROUPS:
+            role = "teacher"
+        elif info.get("admin") == "true" or groups & ADMIN_GROUPS:
+            role = "admin"
+        else:
+            role = "member"
         conn = get_conn()
         try:
             # 论坛用户名全站唯一：本站还挂着这个名字的别人，说明对方在论坛改过名，让出来
@@ -1761,7 +2286,7 @@ class DDLHandler(BaseHTTPRequestHandler):
         return [{"id": r["id"], "title": r["title"], "due_at": r["due_at"]} for r in rows]
 
     def _default_system_creator_id(self, conn) -> int:
-        row = conn.execute("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1").fetchone()
+        row = conn.execute("SELECT id FROM users WHERE role IN ('admin', 'teacher') ORDER BY id ASC LIMIT 1").fetchone()
         if row:
             return int(row["id"])
         row = conn.execute("SELECT id FROM users ORDER BY id ASC LIMIT 1").fetchone()
@@ -1836,7 +2361,7 @@ class DDLHandler(BaseHTTPRequestHandler):
             user = self.require_auth(conn)
             if not user:
                 return
-            if user["role"] != "admin":
+            if not is_staff(user):
                 return self.send_json({"logs": []})  # 原始群消息只给班委看
             rows = conn.execute(
                 "SELECT * FROM dingtalk_logs ORDER BY id DESC LIMIT 20"
@@ -1915,7 +2440,7 @@ class DDLHandler(BaseHTTPRequestHandler):
                 return self.send_error_json("请至少勾选一条要收录的任务", 400)
 
             auto_approve = get_setting(conn, "dingtalk_auto_approve", "0") == "1"
-            approval_status = "approved" if (auto_approve or user["role"] == "admin") else "pending"
+            approval_status = "approved" if (auto_approve or is_staff(user)) else "pending"
             raw_text = str(data.get("raw_text", "")).strip()[:2000]
             parser_used = str(data.get("parser_used", "local-rules")).strip() or "local-rules"
             source_type = str(data.get("source_type", "paste")).strip() or "paste"
@@ -1939,6 +2464,7 @@ class DDLHandler(BaseHTTPRequestHandler):
                     prio = "medium"
                 tags = normalize_tags_to_str(it.get("tags", ["钉钉收录"]))
                 desc = str(it.get("description", "")).strip()
+                item_status = "approved" if (auto_approve or can_manage_channel(user, channel)) else "pending"
 
                 cur = conn.execute(
                     """
@@ -1946,7 +2472,7 @@ class DDLHandler(BaseHTTPRequestHandler):
                         title, description, start_at, due_at, channel, tags, default_priority, approval_status, created_by, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (title[:120], desc, start_at, due_at, channel, tags, prio, approval_status, user["id"], ts, ts),
+                    (title[:120], desc, start_at, due_at, channel, tags, prio, item_status, user["id"], ts, ts),
                 )
                 created_ids.append(cur.lastrowid)
 

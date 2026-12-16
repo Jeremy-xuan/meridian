@@ -1,4 +1,4 @@
-const CACHE_NAME = 'champion-ddl-v41';
+const CACHE_NAME = 'champion-ddl-v51';
 const STATIC_ASSETS = [
   '/',
   '/static/styles.css',
