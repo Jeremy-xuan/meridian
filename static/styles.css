@@ -487,22 +487,25 @@ html[data-theme="night"] .btn-arch.quiet:hover {
   background: color-mix(in srgb, var(--sheet) 92%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
-  display: flex;
+  /* Three tracks: brand | centered nav | tools. The side tracks are content-aware
+     (min = max-content), so the nav stays viewport-centered while there is room
+     and shifts aside instead of overlapping the tools when the right side grows. */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  column-gap: 16px;
 }
 
-.topbar-brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.topbar-brand { grid-column: 1; grid-row: 1; justify-self: start; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .brand-en { font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.2em; }
 .brand-sep { color: var(--line-2); }
 .brand-cn { font-size: 12.5px; letter-spacing: 0.1em; color: var(--ink-2); }
 
-/* Center Strictly Separated Parallel Realms */
+/* Center Strictly Separated Parallel Realms (middle track of the topbar grid) */
 .realm-nav {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
   display: flex;
   align-items: stretch;
   height: 100%;
@@ -543,7 +546,7 @@ html[data-theme="night"] .btn-arch.quiet:hover {
   padding: 1px 5px;
 }
 
-.topbar-right { display: flex; align-items: center; gap: 14px; }
+.topbar-right { grid-column: 3; grid-row: 1; justify-self: end; display: flex; align-items: center; gap: 14px; }
 .live-clock { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .live-clock span { color: var(--ink); margin-left: 4px; }
 .live-clock em { font-style: normal; }

@@ -503,6 +503,7 @@ html[data-theme="night"] #view-todo .horizon-band { box-shadow: inset 0 0 0 1px 
 @media (max-width: 1180px) {
   .realm-topbar {
     position: sticky;
+    display: flex;
     height: auto; min-height: var(--topbar-h); padding: 0 18px;
     flex-wrap: wrap; column-gap: 8px; row-gap: 0;
   }
