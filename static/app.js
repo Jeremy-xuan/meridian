@@ -472,15 +472,19 @@
     const navChip = $('#archive-pending-nav-chip');
     if (navChip) {
       if (brokenAlerts.length > 0) {
+        navChip.classList.remove('hidden');
         navChip.textContent = `⚠ ${brokenAlerts.length}`;
         navChip.style.background = 'var(--signal)';
         navChip.style.color = '#fff';
       } else if ((isAdmin || leadMode) && pendingTotal > 0) {
+        navChip.classList.remove('hidden');
         navChip.textContent = `待办 ${pendingTotal}`;
         navChip.style.background = 'var(--signal)';
         navChip.style.color = '#fff';
       } else {
-        navChip.textContent = '二期';
+        // 资料集合库已经上线，不再自我标“二期”；没有待处理事项就把角标藏起来
+        navChip.textContent = '';
+        navChip.classList.add('hidden');
         navChip.style.background = '';
         navChip.style.color = '';
       }
@@ -1141,7 +1145,7 @@
         <div class="empty-stage">
           <i class="dia lg" style="color:var(--ink-3)"></i>
           <h3>这个视野里还没有任务</h3>
-          <p>换一个筛选条件，或按 N 记下一条新的截止线。</p>
+          <p>换一个筛选条件，或点下方「录入」记下一条新的截止线。</p>
         </div>
       `;
     } else {
@@ -1561,10 +1565,12 @@
 
   function renderPlazaView() {
     const isAdmin = isStaff();
+    // 普通同学只拿得到自己的待审提议；文案要说“我的”，不能让他们以为全班只有这几条
+    const seesAllPending = isAdmin || managedChannels().size > 0;
     const published = state.allClassTasks.filter((t) => t.approval_status === 'approved');
     const pending = state.allClassTasks.filter((t) => t.approval_status === 'pending');
 
-    $('#plaza-sub-meta').textContent = `${state.className} · ${state.memberCount || '—'} 人 · 公共 DDL ${published.length} 条 · 待审核提议 ${pending.length} 条`;
+    $('#plaza-sub-meta').textContent = `${state.className} · ${state.memberCount || '—'} 人 · 公共 DDL ${published.length} 条 · ${seesAllPending ? `待审核提议 ${pending.length} 条` : `我的提议待审核 ${pending.length} 条`}`;
 
     const subs = new Set(state.user.subscribed_channels || []);
     const countOf = (name) => published.filter((t) => t.channel === name).length;
@@ -1622,7 +1628,7 @@
           <div class="seg-mini">
             <button type="button" class="seg-mini-btn ${t.status === 'todo' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="todo">待办</button>
             <button type="button" class="seg-mini-btn ${t.status === 'done' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="done">完成</button>
-            <button type="button" class="seg-mini-btn ${t.status === 'ignored' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="ignored">忽略</button>
+            <button type="button" class="seg-mini-btn ${t.status === 'ignored' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="ignored">不适用</button>
           </div>
         </div>
       `;
@@ -1657,7 +1663,7 @@
         </div>`
       : '';
 
-    $('#plaza-pending-lbl').textContent = `${pending.length} 待审核`;
+    $('#plaza-pending-lbl').textContent = seesAllPending ? `${pending.length} 待审核` : `${pending.length} 条我的提议`;
     $('#plaza-proposals-list').innerHTML = pending.length
       ? batchBar +
         pending
@@ -3772,7 +3778,7 @@
         <div class="folio-head-block">
           <div style="min-width:0;flex:1">
             <h1 class="folio-title ${done ? 'done' : ''}">${esc(t.title)}</h1>
-            <div class="folio-cd-exact">${fmtFullDue(t.due_at)} · ${t.kind === 'class' ? `发布人 ${esc(t.creator_name || '班委')}` : '个人专属'}</div>
+            <div class="folio-cd-exact">${fmtFullDue(t.due_at)} · ${t.kind === 'class' ? ((t.tags || []).includes('钉钉收录') ? '来源：钉钉群自动收录' : `发布人 ${esc(t.creator_name || '班委')}`) : '个人专属'}</div>
           </div>
           <div class="folio-cd-box">
             <div class="num folio-cd-big ${done ? 'success-ink' : cd.over || cd.urgent ? 'signal-ink' : ''}">${done ? '✓' : `${cd.over ? '−' : ''}${cd.num}${cd.unit}`}</div>
@@ -3784,7 +3790,7 @@
           isPending
             ? `
           <div class="folio-priv-card" style="border-color:var(--signal);background:var(--signal-soft)">
-            <span style="font-size:13px">${esc(t.creator_name || '同学')} 提议同步为全班公共 DDL，等待班委审核。</span>
+            <span style="font-size:13px">${(t.tags || []).includes('钉钉收录') ? '由钉钉群自动收录，等待班委审核。' : `${esc(t.creator_name || '同学')} 提议同步为全班公共 DDL，等待班委审核。`}</span>
             ${
               isAdmin
                 ? `<div style="display:flex;gap:8px;flex-shrink:0">
