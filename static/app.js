@@ -1676,7 +1676,11 @@
                   }
                   <button type="button" class="prop-item-title" data-action="open-detail" data-kind="class" data-id="${t.id}">${esc(t.title)}</button>
                 </div>
-                <div class="prop-item-meta">${esc(t.channel)} · ${fmtMD(d)} ${fmtHM(d)} · 提议人 ${esc(t.creator_name || '同学')}</div>
+                <div class="prop-item-meta">${esc(t.channel)} · ${fmtMD(d)} ${fmtHM(d)} · ${
+                  (t.tags || []).includes('钉钉收录')
+                    ? '来自钉钉群自动收录'
+                    : `提议人 ${esc(t.creator_name || '同学')}`
+                }</div>
                 <div class="prop-item-actions">
                   ${
                     canApprove
@@ -2331,7 +2335,9 @@
       // Load DingTalk auto-ingestion & AI parser settings
       const dt = await api('/api/admin/dingtalk-settings');
       state.adminDtToken = dt.dingtalk_token || '';
-      state.adminDtAutoApprove = Boolean(dt.dingtalk_auto_approve);
+      // 这个开关现在控制的是「钉钉收录的待办是否直接发布」（worker 的 dingtalk_worker_auto_publish，
+      // 默认开启）；旧字段 dingtalk_auto_approve 作为回退兼容。
+      state.adminDtAutoApprove = Boolean(dt.dingtalk_worker_auto_publish ?? dt.dingtalk_auto_approve);
       const hookUrl = `${window.location.origin}/api/integrations/dingtalk?token=${state.adminDtToken}`;
       $('#admin-dt-webhook-url').value = hookUrl;
       $('#admin-dt-secret').value = dt.dingtalk_secret || '';
