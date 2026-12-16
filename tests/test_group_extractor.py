@@ -1,6 +1,6 @@
-"""group_extractor 的单元测试：解析、时间规范、重试，以及"代码不拿规则二次否定 AI 的判断"。
+"""group_extractor 的单元测试：解析、时间规范、重试、过期丢弃计数，以及新「待办」口径的提示词边界。
 
-真正调用模型的部分换成一个假的 call_model，验证给模型的提示词只讲判断标准、不带旧的一堆硬门槛。
+真正调用模型的部分换成一个假的 call_model，验证给模型的提示词讲清新口径与真实正反例。
 """
 import json
 import unittest
@@ -107,6 +107,49 @@ class GroupExtractorTest(unittest.TestCase):
         self.fake(json.dumps([{"title": "考试", "due_at": "2026-12-15T10:00", "start_at": "2026-12-15T12:00"}]))
         out = gx.extract([msg("m1", "考试")], {"m1"}, ["全体通用"], NOW)
         self.assertIsNone(out[0]["start_at"])
+
+    def test_prompt_defines_todo_not_schedule_with_real_examples(self):
+        """新口径：只认截止前要交付/办理的事；当天上课/集合/运动/讨论/考试等日程一律不算。"""
+        self.fake("[]")
+        gx.extract([msg("m1", "随便说点什么")], {"m1"}, ["全体通用", "AP物理C"], NOW, group_name="世界名校组")
+        prompt = self.calls[-1]
+        # 必须同时满足的三条（对象 / 交付办理动作 / 明确或可换算的截止）
+        for phrase in ("全班/所在群全体成员", "明确的班级课程/学习群体", "交付或办理",
+                       "明确或可换算的截止", "今天/今晚/今天内"):
+            self.assertIn(phrase, prompt)
+        # 明确排除的日程/个人事务/无截止/一次性活动
+        for phrase in ("上课", "集合", "讨论", "运动", "社团活动", "出勤", "请假", "报备",
+                       "考试/模考", "讲座", "只对个别人", "没有明确截止", "拿不准就不要提取",
+                       "有需求的同学", "自愿"):
+            self.assertIn(phrase, prompt)
+        # 线上 10 条里的 4 条正例（含两条边界正例）与 6 条误报都作为 few-shot 写进去了
+        for phrase in ("周六写一篇有行动体悟的总结", "战国策课程的同学", "提交到文件夹",
+                       "昨天没看到采购消息的现在补一下", "表情接龙", "上周包子馒头/上次采购的价格", "今天内转给我"):
+            self.assertIn(phrase, prompt)
+        for phrase in ("下午4:30参加运动", "9:15到教室集合", "小教室上课（或去寝室）",
+                       "托福模考练习 15:00~16:30", "在318上课，带电脑手机iPad",
+                       "到教室讨论商业中心被警察问询及应对"):
+            self.assertIn(phrase, prompt)
+        # 固定重复作业也收：按最近应交日的 23:59 建一条
+        self.assertIn("周二四六写与神对话日记", prompt)
+        self.assertIn("最近一个应交日", prompt)
+        # 同一天多件事不要互相借用截止
+        self.assertIn("不要合并", prompt)
+        # 群名作为上下文传给模型
+        self.assertIn("世界名校组", prompt)
+        # 仍然不要模型输出 confidence（上一版特意去掉的）
+        self.assertNotIn("confidence", prompt)
+        self.assertNotIn("把握", prompt)
+
+    def test_extract_stats_counts_expired_items(self):
+        self.fake(json.dumps([
+            {"title": "有效作业", "due_at": "2026-12-15T20:00", "reason": "全班作业"},
+            {"title": "过期作业", "due_at": "2026-12-13T09:00", "reason": "已过截止"},
+        ], ensure_ascii=False))
+        stats = {}
+        out = gx.extract([msg("m1", "@所有人 交作业，明晚8点前")], {"m1"}, ["全体通用"], NOW, stats=stats)
+        self.assertEqual([it["title"] for it in out], ["有效作业"])
+        self.assertEqual(stats, {"extracted": 1, "expired": 1})
 
 
 if __name__ == "__main__":

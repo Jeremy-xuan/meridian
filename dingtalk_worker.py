@@ -2,7 +2,11 @@
 
 每一轮做三件事：
 1. 读指定的班级群（公共层：以站长的钉钉账号身份，经官方 CLI），按群把新消息连同上下文交给模型
-   （group_extractor.py），面向所有人、有确切任务和截止时间的存成班级 DDL（默认进班委审核队列）。
+   （group_extractor.py），只提取面向全群/明确学习群体、有截止时间的待办（作业/提交/报名/缴费/班务），
+   存成班级 DDL。钉钉 worker 收录的待办**默认直接发布**（approved），可用设置
+   dingtalk_worker_auto_publish=0 回退为进班委审核队列（pending）。
+   可按群配置发送人白名单（环境变量 DINGTALK_GROUP_SENDERS，见 group_senders.py）：
+   名单外的发送人的消息不进模型转写、不作为上下文、不产生待办，游标/已读照常推进。
    30 分钟一轮，北京时间 22:30–08:30 不读。
 2. 处理"绑定钉钉"申请：按名字找到同学的钉钉账号，私信一个 6 位验证码。
 3. 把已发布的班级公共 DDL 推成钉钉待办：执行人是订阅了这个科目、绑定了钉钉、还没完成也没标"不适用"的同学；
@@ -23,8 +27,9 @@ import traceback
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from db import binding_code_hash, get_channels, get_conn, get_setting, init_db, set_setting
+from db import binding_code_hash, get_channels, get_conn, get_setting, init_db, set_setting, worker_auto_publish_enabled
 from dingtalk_cli import Dws, DwsError
+from group_senders import parse_group_names, parse_sender_rules
 from group_extractor import MODEL, extract
 from ingestor import _mark_duplicates
 
@@ -84,38 +89,100 @@ def _item_note(it: dict) -> str:
     return f"{it['title']}（{c}{it.get('reason', '')}）"
 
 
-def save_items(conn, items: list[dict], group: str) -> list[int]:
-    """把模型提取出的事项存成班级 DDL（默认进班委审核队列），已有的同名同日 DDL 跳过。"""
-    if not items:
-        return []
-    existing = [{"title": r["title"], "due_at": r["due_at"]} for r in conn.execute("SELECT title, due_at FROM class_tasks")]
-    _mark_duplicates(items, existing)
-    creator = conn.execute("SELECT id FROM users ORDER BY role != 'admin', id LIMIT 1").fetchone()
-    if not creator:
-        raise RuntimeError("还没有任何用户，没法挂 DDL 的创建人")
-    status = "approved" if get_setting(conn, "dingtalk_auto_approve", "0") == "1" else "pending"
-    ids = []
-    for it in items:
-        if it.get("is_duplicate"):
-            continue
-        cur = conn.execute(
-            "INSERT INTO class_tasks (title, description, start_at, due_at, channel, tags, default_priority, approval_status, "
-            "created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '钉钉收录', 'medium', ?, ?, ?, ?)",
-            (it["title"], it["description"], it["start_at"], it["due_at"], it["channel"], status, creator["id"], cn_stamp(), cn_stamp()),
-        )
-        ids.append(cur.lastrowid)
+def _log_ingest(conn, group: str, items: list[dict], ids: list[int], detail: dict, status: str) -> None:
+    """每批抽取向 dingtalk_logs 写一条：来源群 + 明细（屏蔽/过期/重复/每条的理由）。"""
+    payload = json.dumps(detail, ensure_ascii=False)
     conn.execute(
-        "INSERT INTO dingtalk_logs (source_type, sender_name, raw_text, extracted_count, created_task_ids, parser_used, status, created_at) "
-        "VALUES ('stream', ?, ?, ?, ?, ?, ?, ?)",
-        ("钉钉群", "\n".join(_item_note(it) for it in items)[:2000],
-         len(ids), json.dumps(ids), f"ai:{MODEL}", "pending" if ids else "duplicate", cn_stamp()),
+        "INSERT INTO dingtalk_logs (source_type, sender_name, raw_text, extracted_count, created_task_ids, parser_used, "
+        "status, created_at, group_id, detail) VALUES ('stream', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("钉钉群", "\n".join(_item_note(it) for it in items)[:2000], len(ids), json.dumps(ids),
+         f"ai:{MODEL}", status, cn_stamp(), group, payload),
     )
+
+
+def save_items(conn, items: list[dict], group: str, detail: dict | None = None) -> list[int]:
+    """把模型提取出的事项存成班级 DDL。
+
+    钉钉 worker 默认直接发布（approved）；settings.dingtalk_worker_auto_publish=0 时回退为 pending。
+    已有的同名同日 DDL 跳过；直接发布模式下只和「已发布」的比，旧的 pending 存量不会挡住新流程。
+    每批（哪怕 0 条）都写一条 dingtalk_logs，带上被屏蔽消息数、过期/重复计数和模型给每条的 reason。
+    """
+    auto = worker_auto_publish_enabled(conn)
+    status = "approved" if auto else "pending"
+    ids: list[int] = []
+    records: list[dict] = []
+    skipped_dup = 0
+    if items:
+        sql = "SELECT title, due_at FROM class_tasks" + (" WHERE approval_status = 'approved'" if auto else "")
+        existing = [{"title": r["title"], "due_at": r["due_at"]} for r in conn.execute(sql)]
+        _mark_duplicates(items, existing)
+        creator = conn.execute("SELECT id FROM users ORDER BY role != 'admin', id LIMIT 1").fetchone()
+        if not creator:
+            raise RuntimeError("还没有任何用户，没法挂 DDL 的创建人")
+        for it in items:
+            rec = {"title": it["title"], "due_at": it["due_at"], "channel": it["channel"],
+                   "reason": str(it.get("reason") or "")[:200]}
+            if it.get("is_duplicate"):
+                skipped_dup += 1
+                rec["duplicate"] = True
+                records.append(rec)
+                continue
+            cur = conn.execute(
+                "INSERT INTO class_tasks (title, description, start_at, due_at, channel, tags, default_priority, approval_status, "
+                "created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '钉钉收录', 'medium', ?, ?, ?, ?)",
+                (it["title"], it["description"], it["start_at"], it["due_at"], it["channel"], status, creator["id"], cn_stamp(), cn_stamp()),
+            )
+            ids.append(cur.lastrowid)
+            rec["id"] = cur.lastrowid
+            records.append(rec)
+
+    if ids:
+        log_status = "published" if auto else "pending"
+    elif skipped_dup:
+        log_status = "duplicate"
+    elif (detail or {}).get("expired"):
+        log_status = "expired"
+    else:
+        log_status = "empty"
+    info = dict(detail or {})
+    info.update({"group": group, "auto_publish": auto, "duplicates": skipped_dup,
+                 "saved_ids": ids, "items": records[:50]})
+    _log_ingest(conn, group, items, ids, info, log_status)
     return ids
 
 
-def ingest_groups(dws: Dws, conn) -> int:
-    """按群把新消息连同前面的消息一起交给模型。模型调用失败就停在这一批之前，下一轮重试。"""
-    created = 0
+def _split_units(fresh, is_allowed):
+    """把新消息按时间顺序切成批次：每批最多 BATCH_NEW 条允许的消息，夹在其中的被屏蔽消息挂在同一批上。
+
+    被屏蔽的消息只参与“已读/游标推进”和计数，绝不进入模型窗口。最后如果只剩被屏蔽的消息，
+    也单独形成一个（没有允许消息的）批次，让游标照常往前走。
+    """
+    units, cur_allowed, blocked = [], [], []
+    for m in fresh:
+        if not is_allowed(m):
+            blocked.append(m)
+            continue
+        if len(cur_allowed) >= BATCH_NEW:
+            units.append((cur_allowed, blocked))
+            cur_allowed, blocked = [], []
+        cur_allowed.append(m)
+    if cur_allowed or blocked:
+        units.append((cur_allowed, blocked))
+    return units
+
+
+def ingest_groups(dws: Dws, conn) -> dict:
+    """按群把新消息连同前面的消息一起交给模型。模型调用失败就停在这一批之前，下一轮重试。
+
+    返回本轮统计：created（新建待办数）、blocked（被发送人白名单屏蔽的消息数）、
+    expired（模型提取但因已过期丢弃）、duplicates（同名同日跳过）、batches（模型调用批次数）、
+    errors（模型/保存失败批次数）、per_group（按群明细）。
+    """
+    stats = {"created": 0, "blocked": 0, "expired": 0, "duplicates": 0, "batches": 0, "errors": 0, "per_group": {}}
+    rules = parse_sender_rules(os.environ.get("DINGTALK_GROUP_SENDERS", ""))
+    for warning in rules.warnings:
+        print(f"[dingtalk] 发送人白名单配置：{warning}", flush=True)
+    group_names = parse_group_names(os.environ.get("DINGTALK_GROUP_NAMES", ""))
     channels = [c["name"] for c in get_channels(conn)]
     for group in GROUPS:
         key = f"dt_cursor:{group}"
@@ -126,24 +193,54 @@ def ingest_groups(dws: Dws, conn) -> int:
         except DwsError as e:
             print(f"[dingtalk] 读群 {group} 失败：{e}", flush=True)
             continue
+
+        def allowed(m, _group=group):
+            return rules.allows(_group, m.sender_name, m.sender_id)
+
+        # 白名单在进模型之前生效：名单外发送人的消息既不在新消息里，也不在上下文里
+        allowed_messages = [m for m in messages if allowed(m)]
         fresh = [m for m in messages if m.created_ms >= cursor_ms
                  and not conn.execute("SELECT 1 FROM dingtalk_seen WHERE msg_id = ?", (m.msg_id,)).fetchone()]
-        for b in range(0, len(fresh), BATCH_NEW):
-            batch = fresh[b:b + BATCH_NEW]
-            first, last = messages.index(batch[0]), messages.index(batch[-1])
-            window = messages[max(0, first - CONTEXT_MESSAGES): last + 1]
-            try:
-                items = extract(window, {m.msg_id for m in batch}, channels, cn_now())
-            except Exception as e:
-                print(f"[dingtalk] 群 {group} 提取失败，下一轮重试：{e}", flush=True)
-                break
-            created += len(save_items(conn, items, group))
-            conn.executemany("INSERT OR IGNORE INTO dingtalk_seen (msg_id, seen_at) VALUES (?, ?)", [(m.msg_id, cn_stamp()) for m in batch])
-            set_setting(conn, key, ms_to_iso(max(m.created_ms for m in batch)))
+        if not fresh:
+            continue
+        pos = {m.msg_id: i for i, m in enumerate(allowed_messages)}
+        gstats = stats["per_group"].setdefault(group, {"created": 0, "blocked": 0, "batches": 0})
+        for unit_allowed, unit_blocked in _split_units(fresh, allowed):
+            blocked_n = len(unit_blocked)
+            stats["blocked"] += blocked_n
+            gstats["blocked"] += blocked_n
+            if unit_allowed:
+                stats["batches"] += 1
+                gstats["batches"] += 1
+                first, last = pos[unit_allowed[0].msg_id], pos[unit_allowed[-1].msg_id]
+                window = allowed_messages[max(0, first - CONTEXT_MESSAGES): last + 1]
+                estats = {"extracted": 0, "expired": 0}
+                try:
+                    items = extract(window, {m.msg_id for m in unit_allowed}, channels, cn_now(),
+                                    stats=estats, group_name=group_names.get(group, ""))
+                except Exception as e:
+                    stats["errors"] += 1
+                    print(f"[dingtalk] 群 {group} 提取失败，下一轮重试：{e}", flush=True)
+                    detail = {"new_messages": len(unit_allowed), "blocked_messages": blocked_n,
+                              "extracted": 0, "expired": 0, "error": str(e)[:300]}
+                    _log_ingest(conn, group, [], [], detail, "error")
+                    conn.commit()
+                    break
+                detail = {"new_messages": len(unit_allowed), "blocked_messages": blocked_n,
+                          "extracted": estats["extracted"], "expired": estats["expired"]}
+                ids = save_items(conn, items, group, detail)
+                stats["created"] += len(ids)
+                gstats["created"] += len(ids)
+                stats["expired"] += estats["expired"]
+                stats["duplicates"] += sum(1 for it in items if it.get("is_duplicate"))
+            # 允许的和被屏蔽的消息都记为已读，游标推进到最后一条（屏蔽不会卡住重试）
+            conn.executemany("INSERT OR IGNORE INTO dingtalk_seen (msg_id, seen_at) VALUES (?, ?)",
+                             [(m.msg_id, cn_stamp()) for m in unit_allowed + unit_blocked])
+            set_setting(conn, key, ms_to_iso(max(m.created_ms for m in unit_allowed + unit_blocked)))
             conn.commit()
     conn.execute("DELETE FROM dingtalk_seen WHERE seen_at < ?", (cn_stamp(cn_now() - timedelta(days=30)),))
     conn.commit()
-    return created
+    return stats
 
 
 # ---------- 2. 绑定钉钉 ----------
@@ -345,11 +442,18 @@ def run_round(dws: Dws) -> dict:
             quiet = in_quiet_hours(cn_now())
             if quiet:
                 status["ingested"] = "夜间不读群"
-            for name, step in (() if quiet else (("ingested", lambda: ingest_groups(dws, conn)),)) + (
-                               ("bind", lambda: process_bind_requests(dws, conn)),
-                               ("push", lambda: push_tasks(dws, conn))):
+            steps = [] if quiet else [("ingested", lambda: ingest_groups(dws, conn))]
+            steps += [("bind", lambda: process_bind_requests(dws, conn)),
+                      ("push", lambda: push_tasks(dws, conn))]
+            for name, step in steps:
                 try:
-                    status[name] = step()
+                    result = step()
+                    if name == "ingested":
+                        # 兼容旧字段（本轮新建数），另加明细：屏蔽/过期/重复/批次数/按群统计
+                        status["ingested"] = result["created"]
+                        status["ingest_stats"] = result
+                    else:
+                        status[name] = result
                 except Exception as e:  # 一步出错不影响其他步骤，错误写进状态，体检脚本会看到
                     status["error"] = f"{name}: {str(e)[:200]}"
                     traceback.print_exc()

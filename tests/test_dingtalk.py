@@ -313,7 +313,7 @@ class DingtalkWorkerTest(unittest.TestCase):
             {"messageId": "m3", "sender": "王老师", "senderId": "s1", "text": "截止时间周日晚8点", "createTime": stamp(now_ms - 7000)},
         ]}})
         db = self.db()
-        before = db.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'").fetchone()[0]
+        before = db.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'approved'").fetchone()[0]
         FakeModel.prompts.clear()
         FakeModel.reply = json.dumps([
             {"title": "交物理实验报告", "due_at": "2099-12-20 20:00", "start_at": None, "channel": "全体通用", "description": "交给王老师",
@@ -339,13 +339,182 @@ class DingtalkWorkerTest(unittest.TestCase):
         self.assertIn("截止时间周日晚8点", prompt)
         self.assertIn("（新）", prompt)  # 新消息有标记，模型能把任务和截止时间对上
         rows = db.execute("SELECT title, due_at, approval_status, description FROM class_tasks ORDER BY id DESC LIMIT 2").fetchall()
-        self.assertEqual(rows[0][:3], ("补报采购需求", "2099-12-20T23:59", "pending"))  # 只有日期时按当天 23:59
-        self.assertEqual(rows[1][:3], ("交物理实验报告", "2099-12-20T20:00", "pending"))  # 时间格式被规范成 YYYY-MM-DDTHH:MM
+        # 钉钉 worker 收录默认直接发布（approved）——不再依赖班委逐条审核
+        self.assertEqual(rows[0][:3], ("补报采购需求", "2099-12-20T23:59", "approved"))  # 只有日期时按当天 23:59
+        self.assertEqual(rows[1][:3], ("交物理实验报告", "2099-12-20T20:00", "approved"))  # 时间格式被规范成 YYYY-MM-DDTHH:MM
         self.assertIn("截止时间周日晚8点", rows[1][3])  # 原消息附在说明里，班委审核时能看到依据
-        self.assertEqual(db.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'").fetchone()[0], before + 2)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'approved'").fetchone()[0], before + 2)
+        log = db.execute("SELECT group_id, status, detail FROM dingtalk_logs ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual(log[0], "g-class")
+        self.assertEqual(log[1], "published")
+        detail = json.loads(log[2])
+        self.assertEqual(detail["extracted"], 2)  # 模型给了 2 条未过期的（第 3 条过期在 extract 里丢弃）
+        self.assertEqual(detail["expired"], 1)
+        self.assertEqual(detail["items"][1]["reason"], "模型自己说把握不高")  # 每条的理由留档备查
         calls = len(FakeModel.prompts)
         self.assertEqual(self.worker()["ingested"], 0)  # 没有新消息就不调用模型
         self.assertEqual(len(FakeModel.prompts), calls)
+        db.close()
+
+    def test_3b_worker_auto_publish_can_fall_back_to_manual(self):
+        """worker 默认直接发布；settings.dingtalk_worker_auto_publish=0 时回退为先审后发。"""
+        from datetime import datetime, timedelta, timezone
+        cn = timezone(timedelta(hours=8))
+        now_ms = int(time.time() * 1000)
+        stamp = lambda ms: datetime.fromtimestamp(ms / 1000, cn).strftime("%Y-%m-%d %H:%M:%S")
+        self.set_state({"people": [{"userId": "dt-wang", "name": "王同学"}], "messages": {"g-manual": [
+            {"messageId": "mm1", "sender": "王老师", "senderId": "s1", "text": "@所有人 周五前交实验报告",
+             "createTime": stamp(now_ms - 5000)},
+        ]}})
+        FakeModel.prompts.clear()
+        FakeModel.reply = json.dumps([{"title": "交实验报告", "due_at": "2099-12-25T20:00", "channel": "全体通用",
+                                       "evidence": [1], "reason": "全班作业"}], ensure_ascii=False)
+        db = self.db()
+        db.execute("INSERT INTO settings (key, value) VALUES ('dingtalk_worker_auto_publish', '0') "
+                   "ON CONFLICT(key) DO UPDATE SET value = '0'")
+        db.commit()
+        try:
+            res = self.worker(DINGTALK_GROUPS="g-manual")
+            self.assertEqual(res["ingested"], 1)
+            row = db.execute("SELECT approval_status FROM class_tasks WHERE title = '交实验报告'").fetchone()
+            self.assertEqual(row[0], "pending")
+            log = db.execute("SELECT status, detail FROM dingtalk_logs ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertEqual(log[0], "pending")
+            self.assertFalse(json.loads(log[1])["auto_publish"])
+        finally:
+            db.execute("INSERT INTO settings (key, value) VALUES ('dingtalk_worker_auto_publish', '1') "
+                       "ON CONFLICT(key) DO UPDATE SET value = '1'")
+            db.commit()
+            db.close()
+
+    def test_3c_sender_allowlist_keeps_blocked_messages_out_of_model_and_context(self):
+        """某群只收白名单发送人：别人消息不进转写、不进上下文、不产生待办；游标/已读照常前进。"""
+        from datetime import datetime, timedelta, timezone
+        cn = timezone(timedelta(hours=8))
+        now_ms = int(time.time() * 1000)
+        stamp = lambda ms: datetime.fromtimestamp(ms / 1000, cn).strftime("%Y-%m-%d %H:%M:%S")
+        self.set_state({"people": [{"userId": "dt-wang", "name": "王同学"}], "messages": {"g-att": [
+            {"messageId": "att-a1", "sender": "过俊杰", "senderId": "guo-id", "text": "@所有人 这周六写一篇行动体悟总结",
+             "createTime": stamp(now_ms - 20000)},
+            {"messageId": "att-b1", "sender": "李同学", "senderId": "li-id", "text": "BLOCKED_ONE 明天交实验报告",
+             "createTime": stamp(now_ms - 19000)},
+            {"messageId": "att-a2", "sender": "过俊杰", "senderId": "guo-id", "text": "周六晚8点前交",
+             "createTime": stamp(now_ms - 18000)},
+            {"messageId": "att-b2", "sender": "周同学", "senderId": "zhou-id", "text": "BLOCKED_TWO 我请假",
+             "createTime": stamp(now_ms - 17000)},
+        ]}})
+        FakeModel.prompts.clear()
+        FakeModel.reply = json.dumps([{"title": "写行动体悟总结", "due_at": "2099-12-19T23:59", "channel": "全体通用",
+                                       "evidence": [1], "reason": "@所有人布置的全班写作作业"}], ensure_ascii=False)
+        db = self.db()
+        env = dict(DINGTALK_GROUPS="g-att", DINGTALK_GROUP_SENDERS="g-att: 过 俊 杰", DINGTALK_GROUP_NAMES="g-att:世界名校组")
+        res = self.worker(**env)
+        self.assertEqual(res["ingested"], 1)
+        self.assertEqual(res["ingest_stats"]["blocked"], 2)
+        self.assertEqual(res["ingest_stats"]["per_group"]["g-att"]["blocked"], 2)
+        prompt = FakeModel.prompts[-1]
+        self.assertIn("写一篇行动体悟总结", prompt)
+        self.assertIn("世界名校组", prompt)  # 群名带给模型当上下文
+        for blocked in ("BLOCKED_ONE", "BLOCKED_TWO", "李同学", "周同学"):
+            self.assertNotIn(blocked, prompt)  # 被屏蔽的消息和发送人都不进模型转写
+        self.assertEqual(
+            db.execute("SELECT approval_status FROM class_tasks WHERE title = '写行动体悟总结'").fetchone()[0],
+            "approved",
+        )
+        # 游标越过最后一条（被屏蔽的）消息，4 条都记为已读
+        cursor = db.execute("SELECT value FROM settings WHERE key = 'dt_cursor:g-att'").fetchone()[0]
+        self.assertEqual(cursor, stamp(now_ms - 17000).replace(" ", "T") + "+08:00")
+        seen = {r[0] for r in db.execute("SELECT msg_id FROM dingtalk_seen WHERE msg_id LIKE 'att-%'")}
+        self.assertEqual(seen, {"att-a1", "att-b1", "att-a2", "att-b2"})
+
+        # 第二轮只有被屏蔽的消息：不调用模型，但游标和已读照样前进
+        n_prompts = len(FakeModel.prompts)
+        self.set_state({"people": [{"userId": "dt-wang", "name": "王同学"}], "messages": {"g-att": [
+            {"messageId": "att-b3", "sender": "李同学", "senderId": "li-id", "text": "BLOCKED_THREE 我报备离开教室",
+             "createTime": stamp(now_ms - 1000)},
+        ]}})
+        FakeModel.reply = "[]"
+        res = self.worker(**env)
+        self.assertEqual(len(FakeModel.prompts), n_prompts)
+        self.assertEqual(res["ingested"], 0)
+        self.assertEqual(res["ingest_stats"]["batches"], 0)
+        self.assertEqual(res["ingest_stats"]["blocked"], 1)
+        cursor = db.execute("SELECT value FROM settings WHERE key = 'dt_cursor:g-att'").fetchone()[0]
+        self.assertEqual(cursor, stamp(now_ms - 1000).replace(" ", "T") + "+08:00")
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM dingtalk_seen WHERE msg_id = 'att-b3'").fetchone()[0], 1)
+
+        # 第三轮过俊杰又发了一条：上下文里只有过俊杰的允许消息，被屏蔽的（哪怕更近）也没有混进来
+        self.set_state({"people": [{"userId": "dt-wang", "name": "王同学"}], "messages": {"g-att": [
+            {"messageId": "att-a1", "sender": "过俊杰", "senderId": "guo-id", "text": "@所有人 这周六写一篇行动体悟总结",
+             "createTime": stamp(now_ms - 20000)},
+            {"messageId": "att-b1", "sender": "李同学", "senderId": "li-id", "text": "BLOCKED_ONE 明天交实验报告",
+             "createTime": stamp(now_ms - 19000)},
+            {"messageId": "att-a2", "sender": "过俊杰", "senderId": "guo-id", "text": "周六晚8点前交",
+             "createTime": stamp(now_ms - 18000)},
+            {"messageId": "att-b3", "sender": "李同学", "senderId": "li-id", "text": "BLOCKED_THREE 我报备离开教室",
+             "createTime": stamp(now_ms - 1000)},
+            {"messageId": "att-a3", "sender": "过俊杰", "senderId": "guo-id", "text": "再提醒一下周六的总结",
+             "createTime": stamp(now_ms - 500)},
+        ]}})
+        res = self.worker(**env)
+        prompt = FakeModel.prompts[-1]
+        self.assertIn("再提醒一下周六的总结", prompt)
+        self.assertIn("这周六写一篇行动体悟总结", prompt)  # 允许发送人的旧消息仍可当上下文
+        self.assertNotIn("BLOCKED_ONE", prompt)
+        self.assertNotIn("BLOCKED_THREE", prompt)
+        db.close()
+
+    def test_3d_empty_allowlist_blocks_all_safely_without_sticking_cursor(self):
+        """群在配置里但名单为空：一条都不收、不调用模型，游标/已读照常推进。"""
+        from datetime import datetime, timedelta, timezone
+        cn = timezone(timedelta(hours=8))
+        now_ms = int(time.time() * 1000)
+        stamp = lambda ms: datetime.fromtimestamp(ms / 1000, cn).strftime("%Y-%m-%d %H:%M:%S")
+        self.set_state({"people": [{"userId": "dt-wang", "name": "王同学"}], "messages": {"g-empty": [
+            {"messageId": "empty-1", "sender": "王老师", "senderId": "s1", "text": "@所有人 明晚前交作业",
+             "createTime": stamp(now_ms - 5000)},
+        ]}})
+        FakeModel.prompts.clear()
+        FakeModel.reply = "[]"
+        db = self.db()
+        res = self.worker(DINGTALK_GROUPS="g-empty", DINGTALK_GROUP_SENDERS="g-empty:")
+        self.assertEqual(FakeModel.prompts, [])
+        self.assertEqual(res["ingested"], 0)
+        self.assertEqual(res["ingest_stats"]["batches"], 0)
+        self.assertEqual(res["ingest_stats"]["blocked"], 1)
+        cursor = db.execute("SELECT value FROM settings WHERE key = 'dt_cursor:g-empty'").fetchone()[0]
+        self.assertEqual(cursor, stamp(now_ms - 5000).replace(" ", "T") + "+08:00")
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM dingtalk_seen WHERE msg_id = 'empty-1'").fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM class_tasks WHERE title LIKE '%交作业%'").fetchone()[0], 0)
+        db.close()
+
+    def test_3e_expired_pending_hidden_from_review_queue_but_not_deleted(self):
+        """已过截止时间的 pending 不再显示/计数（存量脏数据不删除，也不阻塞新流程）。"""
+        h = self.login("301", "reviewer", admin="true")
+        db = self.db()
+        uid = db.execute("SELECT id FROM users WHERE username = 'reviewer'").fetchone()[0]
+        pending_before = json.loads(self.request("GET", "/api/auth/me", headers=h)[3])["pending_proposals_count"]
+        db.execute(
+            "INSERT INTO class_tasks (title, description, due_at, channel, default_priority, approval_status, created_by, created_at, updated_at) "
+            "VALUES ('过期提议E', '', '2020-01-01T09:00', '全体通用', 'medium', 'pending', ?, '2020-01-01T00:00:00', '2020-01-01T00:00:00')",
+            (uid,),
+        )
+        db.commit()
+        self.assertEqual(json.loads(self.request("GET", "/api/auth/me", headers=h)[3])["pending_proposals_count"], pending_before)
+        titles = {t["title"] for t in json.loads(self.request("GET", "/api/class-tasks", headers=h)[3])["tasks"]}
+        self.assertNotIn("过期提议E", titles)
+        db.execute(
+            "INSERT INTO class_tasks (title, description, due_at, channel, default_priority, approval_status, created_by, created_at, updated_at) "
+            "VALUES ('未过期提议F', '', '2099-01-01T09:00', '全体通用', 'medium', 'pending', ?, '2026-12-16T00:00:00', '2026-12-16T00:00:00')",
+            (uid,),
+        )
+        db.commit()
+        self.assertEqual(json.loads(self.request("GET", "/api/auth/me", headers=h)[3])["pending_proposals_count"], pending_before + 1)
+        titles = {t["title"] for t in json.loads(self.request("GET", "/api/class-tasks", headers=h)[3])["tasks"]}
+        self.assertIn("未过期提议F", titles)
+        # 过期记录只是不再显示，并没有被删/改状态
+        row = db.execute("SELECT approval_status FROM class_tasks WHERE title = '过期提议E'").fetchone()
+        self.assertEqual(row[0], "pending")
         db.close()
 
     def test_4_quiet_hours(self):
