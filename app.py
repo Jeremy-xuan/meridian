@@ -601,6 +601,7 @@ class DDLHandler(BaseHTTPRequestHandler):
                     "user": serialize_user(user_row),
                     "class_name": get_setting(conn, "class_name", "冠军班"),
                     "channels": all_channels,
+                    "dingtalk_enabled": DINGTALK_ENABLED,
                 },
                 status=201,
                 extra_headers=[self.build_session_cookie_header(token)],
@@ -630,6 +631,7 @@ class DDLHandler(BaseHTTPRequestHandler):
                     "user": serialize_user(user_row),
                     "class_name": get_setting(conn, "class_name", "冠军班"),
                     "channels": get_channels(conn),
+                    "dingtalk_enabled": DINGTALK_ENABLED,
                 },
                 extra_headers=[self.build_session_cookie_header(token)],
             )
