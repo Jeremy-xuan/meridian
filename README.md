@@ -62,6 +62,7 @@ docker compose up -d --build
 
 ### 4. 钉钉群智能收录 & 新人引导
 - **钉钉智能收录（`ingestor.py`、`group_extractor.py`、`dingtalk_worker.py`）**：支持网页粘贴群聊批量解析（内置零成本本地中文规则引擎 + 可选 OpenAI 兼容 LLM 增强）、Webhook 回调及后台 Worker 自动同步。
+- **钉钉 Worker 口径**：只把「面向全班/明确学习群体、有截止时间、需要提交/报名/缴费/办理」的事当作待办（作业、总结、接龙、转款等）；上课、集合、运动、讨论、考试/讲座等日程与个人报备不提取。收录的待办默认直接发布（`settings.dingtalk_worker_auto_publish` 默认 `1`，设 `0` 可回退为待审）；可用 `DINGTALK_GROUP_SENDERS` 按群配置发送人白名单（例：学习运动出勤群只收过俊杰），名单外消息不进模型、不进上下文、不产待办。每批抽取的来源群、屏蔽/过期/重复计数和每条理由记在 `dingtalk_logs.detail`。
 - **交互式聚光灯引导**：新成员首次进入自动引导核心功能，随时可点击顶栏 `? 引导` 重温（使用说明另见 [使用指南.md](使用指南.md)）。
 
 ---
@@ -74,7 +75,7 @@ docker compose up -d --build
 - `ingestor.py` & `group_extractor.py` — 钉钉消息自然语言解析引擎与群上下文抽取
 - `dingtalk_bridge.py` / `dingtalk_cli.py` / `dingtalk_worker.py` / `fetch_dws.py` — 钉钉 Stream / Worker 后台同步工具
 - `static/` — 前端静态资源（`index.html`、`styles.css`、`todo-ledger.css`、`meridian-paper.css`、`app.js`、`manifest.json`、`sw.js`、`icon.svg`）
-- `tests/` — 单元测试（`test_local.py`、`test_archive.py`、`test_platform.py`、`test_ingestor.py`、`test_group_extractor.py`、`test_dingtalk.py`）
+- `tests/` — 单元测试（`test_local.py`、`test_archive.py`、`test_platform.py`、`test_ingestor.py`、`test_group_extractor.py`、`test_group_senders.py`、`test_dingtalk_cli.py`、`test_dingtalk.py`）
 - `compose.yaml` / `Dockerfile` / `Dockerfile.worker` / `requirements.txt` — 容器部署配置
 - `data/` — 运行时持久化目录（`.gitignore` 已忽略，不纳入仓库版本控制）
 - `使用指南.md` — 面向班级同学的日常使用手册

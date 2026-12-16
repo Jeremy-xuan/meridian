@@ -39,6 +39,7 @@
     myPersonalTasks: [],
     allClassTasks: [],
     pendingCount: 0,
+    plazaSelectedProposals: new Set(), // 公共广场「提议队列」里勾选待批量审核的提议 id
     adminMembers: [],
 
     theme: localStorage.getItem('meridian_theme') || 'day',
@@ -1639,16 +1640,42 @@
     }
     $('#plaza-timetable').innerHTML = ttHtml;
 
+    // 只有当前用户有权审核（主班委/老师/该科负责人）的提议才可勾选批量处理
+    const approvablePending = pending.filter((t) => canManageChannel(t.channel));
+    const approvableIds = new Set(approvablePending.map((t) => t.id));
+    state.plazaSelectedProposals = new Set([...state.plazaSelectedProposals].filter((id) => approvableIds.has(id)));
+    const selectedCount = state.plazaSelectedProposals.size;
+    const allSelected = approvablePending.length > 0 && selectedCount === approvablePending.length;
+    const batchBar = approvablePending.length
+      ? `<div class="prop-batch-bar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px">
+          <label class="lbl" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="plaza-select-all" ${allSelected ? 'checked' : ''} aria-label="全选待审提议"> 全选
+          </label>
+          <span class="lbl">已选 ${selectedCount} 条</span>
+          <button type="button" class="btn-arch solid sm" data-action="batch-approve-proposals" ${selectedCount ? '' : 'disabled'}>批量通过</button>
+          <button type="button" class="btn-arch quiet sm" data-action="batch-reject-proposals" ${selectedCount ? '' : 'disabled'}>批量驳回</button>
+        </div>`
+      : '';
+
     $('#plaza-pending-lbl').textContent = `${pending.length} 待审核`;
     $('#plaza-proposals-list').innerHTML = pending.length
-      ? pending
+      ? batchBar +
+        pending
           .map((t) => {
             const d = parseDue(t.due_at);
             const mine = t.created_by === state.user.id;
             const canApprove = canManageChannel(t.channel);
+            const checked = state.plazaSelectedProposals.has(t.id);
             return `
               <div class="prop-item">
-                <button type="button" class="prop-item-title" data-action="open-detail" data-kind="class" data-id="${t.id}">${esc(t.title)}</button>
+                <div style="display:flex;align-items:flex-start;gap:6px">
+                  ${
+                    canApprove
+                      ? `<input type="checkbox" class="plaza-prop-cb" data-id="${t.id}" ${checked ? 'checked' : ''} aria-label="选择该提议批量处理" style="margin-top:4px;flex-shrink:0">`
+                      : ''
+                  }
+                  <button type="button" class="prop-item-title" data-action="open-detail" data-kind="class" data-id="${t.id}">${esc(t.title)}</button>
+                </div>
                 <div class="prop-item-meta">${esc(t.channel)} · ${fmtMD(d)} ${fmtHM(d)} · 提议人 ${esc(t.creator_name || '同学')}</div>
                 <div class="prop-item-actions">
                   ${
@@ -5627,6 +5654,26 @@
         return;
       }
 
+      // 公共广场「提议队列」：勾选 / 全选（批量通过、批量驳回在下面的 data-action 分支里）
+      const propCb = e.target.closest('.plaza-prop-cb');
+      if (propCb) {
+        const id = Number(propCb.dataset.id);
+        if (propCb.checked) state.plazaSelectedProposals.add(id);
+        else state.plazaSelectedProposals.delete(id);
+        renderPlazaView();
+        return;
+      }
+      const selectAllCb = e.target.closest('#plaza-select-all');
+      if (selectAllCb) {
+        const ids = state.allClassTasks
+          .filter((t) => t.approval_status === 'pending' && canManageChannel(t.channel))
+          .map((t) => t.id);
+        if (selectAllCb.checked) ids.forEach((id) => state.plazaSelectedProposals.add(id));
+        else ids.forEach((id) => state.plazaSelectedProposals.delete(id));
+        renderPlazaView();
+        return;
+      }
+
       const actEl = e.target.closest('[data-action]');
       if (!actEl) return;
       const act = actEl.dataset.action;
@@ -5721,6 +5768,36 @@
         e.stopPropagation();
         await api(`/api/class-tasks/${actEl.dataset.id}`, { method: 'PATCH', body: { approval_status: 'approved' } });
         toast('提议已通过并同步全班');
+        await refreshAllData();
+      } else if (act === 'batch-approve-proposals' || act === 'batch-reject-proposals') {
+        e.stopPropagation();
+        const approve = act === 'batch-approve-proposals';
+        const ids = state.allClassTasks
+          .filter((t) => t.approval_status === 'pending' && canManageChannel(t.channel) && state.plazaSelectedProposals.has(t.id))
+          .map((t) => t.id);
+        if (!ids.length) {
+          toast('请先勾选要处理的待审提议', true);
+          return;
+        }
+        if (!approve && !window.confirm(`确定驳回并删除选中的 ${ids.length} 条提议吗？`)) return;
+        const failed = [];
+        for (const id of ids) {
+          try {
+            await api(
+              `/api/class-tasks/${id}`,
+              approve ? { method: 'PATCH', body: { approval_status: 'approved' } } : { method: 'DELETE' }
+            );
+          } catch (err) {
+            failed.push(id);
+          }
+        }
+        state.plazaSelectedProposals = new Set(failed);
+        const okCount = ids.length - failed.length;
+        toast(
+          failed.length
+            ? `${approve ? '已通过' : '已驳回'} ${okCount} 条，${failed.length} 条失败（已保留勾选，可重试）`
+            : `${approve ? '已通过' : '已驳回'} ${okCount} 条提议`
+        );
         await refreshAllData();
       } else if (act === 'delete-class') {
         e.stopPropagation();

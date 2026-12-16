@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sqlite3
@@ -51,6 +51,7 @@ from db import (
     serialize_user,
     set_setting,
     verify_password,
+    worker_auto_publish_enabled,
 )
 from ingestor import extract_dingtalk_tasks
 
@@ -60,6 +61,13 @@ SESSION_TTL_SECONDS = 60 * 60 * 24 * 14  # 14 days
 VALID_PRIORITIES = {"high", "medium", "low"}
 VALID_CLASS_STATUSES = {"todo", "done", "ignored"}
 VALID_PERSONAL_STATUSES = {"todo", "done"}
+
+CN_TZ = timezone(timedelta(hours=8))  # 业务时间统一按北京时间（容器 TZ 不能假设）
+
+
+def _cn_now_stamp() -> str:
+    """当前北京时间，格式与 class_tasks.due_at 一致（YYYY-MM-DDTHH:MM）。"""
+    return datetime.now(CN_TZ).strftime("%Y-%m-%dT%H:%M")
 
 # ---------- 接入社团网站（aiforus.cv）----------
 # 设置了 SSO_SECRET 就是"社团模式"：用社团账号登录，本模块不再有密码、注册、邀请码和演示账号。
@@ -632,15 +640,19 @@ class DDLHandler(BaseHTTPRequestHandler):
         return self.send_json({"ok": True}, extra_headers=[self.build_session_cookie_header("", max_age=0)])
 
     def _count_pending_class_tasks(self, conn, user_row) -> int:
+        # 已过截止时间的待审记录不再占待审核数（存量脏数据不删除，但不再打扰班委）
+        now = _cn_now_stamp()
         if is_staff(user_row):
-            return conn.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'").fetchone()[0]
+            return conn.execute(
+                "SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending' AND due_at > ?", (now,)
+            ).fetchone()[0]
         managed = get_managed_channels(user_row)
         if not managed:
             return 0
         ph = ",".join("?" for _ in managed)
         return conn.execute(
-            f"SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending' AND channel IN ({ph})",
-            managed,
+            f"SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending' AND due_at > ? AND channel IN ({ph})",
+            (now, *managed),
         ).fetchone()[0]
 
     def handle_auth_me(self):
@@ -741,16 +753,22 @@ class DDLHandler(BaseHTTPRequestHandler):
             mat_map = get_linked_materials_map(conn, user_row["id"])
 
         if include_pending:
+            now = _cn_now_stamp()
             if staff:
-                where_clause = "1=1"
-                params = ()
+                where_clause = "(ct.approval_status = 'approved' OR (ct.approval_status = 'pending' AND ct.due_at > ?))"
+                params = (now,)
             elif managed:
                 ch_ph = ",".join("?" for _ in managed)
-                where_clause = f"(ct.approval_status = 'approved' OR ct.created_by = ? OR ct.channel IN ({ch_ph}))"
-                params = (user_row["id"], *managed)
+                where_clause = (
+                    f"(ct.approval_status = 'approved' OR (ct.approval_status = 'pending' AND ct.due_at > ? AND "
+                    f"(ct.created_by = ? OR ct.channel IN ({ch_ph}))))"
+                )
+                params = (now, user_row["id"], *managed)
             else:
-                where_clause = "(ct.approval_status = 'approved' OR ct.created_by = ?)"
-                params = (user_row["id"],)
+                where_clause = (
+                    "(ct.approval_status = 'approved' OR (ct.approval_status = 'pending' AND ct.due_at > ? AND ct.created_by = ?))"
+                )
+                params = (now, user_row["id"],)
         else:
             where_clause = "ct.approval_status = 'approved'"
             params = ()
@@ -944,7 +962,9 @@ class DDLHandler(BaseHTTPRequestHandler):
                 dd = parse_due(t.get("due_at"))
                 if dd and 0 <= (dd - now).total_seconds() <= 7 * 86400:
                     soon += 1
-            pending = conn.execute("SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending'").fetchone()[0] if user_row["role"] == "admin" else 0
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM class_tasks WHERE approval_status = 'pending' AND due_at > ?", (_cn_now_stamp(),)
+            ).fetchone()[0] if user_row["role"] == "admin" else 0
             more_parts = []
             if soon:
                 more_parts.append(f"本周还有 {soon} 条")
@@ -2311,6 +2331,8 @@ class DDLHandler(BaseHTTPRequestHandler):
                     "dingtalk_token": token,
                     "dingtalk_secret": get_setting(conn, "dingtalk_secret", ""),
                     "dingtalk_auto_approve": get_setting(conn, "dingtalk_auto_approve", "0") == "1",
+                    # 钉钉 worker 收录默认直接发布（独立设置，默认开启；见 db.worker_auto_publish_enabled）
+                    "dingtalk_worker_auto_publish": worker_auto_publish_enabled(conn),
                     "ai_api_base": ai_cfg["ai_api_base"],
                     "ai_model": ai_cfg["ai_model"],
                     "ai_key_configured": bool(raw_key),
@@ -2338,7 +2360,12 @@ class DDLHandler(BaseHTTPRequestHandler):
             if "dingtalk_secret" in data:
                 set_setting(conn, "dingtalk_secret", str(data["dingtalk_secret"] or "").strip())
             if "dingtalk_auto_approve" in data:
-                set_setting(conn, "dingtalk_auto_approve", "1" if data["dingtalk_auto_approve"] else "0")
+                value = "1" if data["dingtalk_auto_approve"] else "0"
+                set_setting(conn, "dingtalk_auto_approve", value)
+                # 后台这个开关是“钉钉自动直发”的总闸：一并控制 worker 的默认直发，关掉即可回退为先审后发
+                set_setting(conn, "dingtalk_worker_auto_publish", value)
+            if "dingtalk_worker_auto_publish" in data:
+                set_setting(conn, "dingtalk_worker_auto_publish", "1" if data["dingtalk_worker_auto_publish"] else "0")
             if AI_FROM_ENV:
                 data = {k: v for k, v in data.items() if not k.startswith("ai_")}
             if "ai_api_base" in data:
@@ -2372,6 +2399,10 @@ class DDLHandler(BaseHTTPRequestHandler):
                     ids = json.loads(r["created_task_ids"] or "[]")
                 except Exception:
                     ids = []
+                try:
+                    detail = json.loads(r["detail"] or "{}") if "detail" in r.keys() else {}
+                except Exception:
+                    detail = {}
                 logs.append(
                     {
                         "id": r["id"],
@@ -2383,6 +2414,8 @@ class DDLHandler(BaseHTTPRequestHandler):
                         "parser_used": r["parser_used"],
                         "status": r["status"],
                         "created_at": r["created_at"],
+                        "group_id": r["group_id"] if "group_id" in r.keys() else "",
+                        "detail": detail,
                     }
                 )
             return self.send_json(
