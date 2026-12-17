@@ -7,7 +7,8 @@
 
 配置（.env.worker）：
 - DINGTALK_PUNISH_GROUP：群的 openConversationId；不设整个功能关闭。
-- DINGTALK_PUNISH_ISSUERS：委员名单（群里显示的名字，逗号分隔）；不设就谁发的都算，但只看带 @ 的消息、日报里不列"谁没公布"。
+- DINGTALK_PUNISH_ISSUERS：委员名单，逗号分隔，每项"真名:openDingtalkId"（按 ID 认人，日报里显示真名），
+  也可以只写群里显示的名字；不设就谁发的都算，但只看带 @ 的消息、日报里不列"谁没公布"。
 - DINGTALK_PUNISH_UTC_OFFSET：下面两个时间按哪个时区算，泰国是 7（默认 8 = 北京）。
 - DINGTALK_PUNISH_REMIND_AT（默认 08:30）、DINGTALK_PUNISH_ESCALATE_AT（默认 11:00）。
 - DINGTALK_PUNISH_DONE_EMOJI：算"做完了"的表情，默认「加一」。
@@ -31,7 +32,20 @@ from group_extractor import _parse_array, call_model
 
 CN = timezone(timedelta(hours=8))
 GROUP = os.environ.get("DINGTALK_PUNISH_GROUP", "").strip()
-ISSUERS = {x.strip() for x in os.environ.get("DINGTALK_PUNISH_ISSUERS", "").split(",") if x.strip()}
+
+
+def _parse_issuers(raw: str) -> dict:
+    """"真名:openDingtalkId" 或只写群里显示的名字，逗号分隔 → {真名: openDingtalkId 或 None}。
+    有 ID 的按 ID 认人（改群昵称也认得出），只有名字的按群里显示的名字认。"""
+    out = {}
+    for x in raw.split(","):
+        label, _, oid = x.strip().partition(":")
+        if label.strip():
+            out[label.strip()] = oid.strip() or None
+    return out
+
+
+ISSUERS = _parse_issuers(os.environ.get("DINGTALK_PUNISH_ISSUERS", ""))
 UTC_OFFSET = int(os.environ.get("DINGTALK_PUNISH_UTC_OFFSET", "8"))
 REMIND_AT = os.environ.get("DINGTALK_PUNISH_REMIND_AT", "08:30").strip()
 ESCALATE_AT = os.environ.get("DINGTALK_PUNISH_ESCALATE_AT", "11:00").strip()
@@ -173,6 +187,15 @@ def _msg_id(m: dict) -> str:
     return str(m.get("messageId") or m.get("openMessageId") or "")
 
 
+def issuer_of(m: dict) -> str | None:
+    """这条消息是名单上哪位委员发的（返回真名），不是就 None。"""
+    sid = str(m.get("senderId") or "")
+    for label, oid in ISSUERS.items():
+        if (oid and sid == oid) or (not oid and _sender(m) == label):
+            return label
+    return None
+
+
 def done_names(m: dict) -> set[str]:
     """在这条消息下回了「加一」（DONE_EMOJI）的人。"""
     out = set()
@@ -276,7 +299,7 @@ def report_text(conn, start: datetime, end: datetime) -> str:
         posted = {r["issuer"] for r in conn.execute(
             "SELECT issuer FROM punish_announcements WHERE group_id = ? AND issued_at >= ? AND issued_at < ?",
             (GROUP, _stamp(start), _stamp(end)))}
-        missing = sorted(ISSUERS - posted)
+        missing = [x for x in ISSUERS if x not in posted]
         lines.append("没有公布惩罚的委员：" + ("、".join(missing) if missing else "无（都公布了）"))
     new = conn.execute("SELECT * FROM punishments WHERE group_id = ? AND issued_at >= ? AND issued_at < ? ORDER BY issued_at",
                        (GROUP, _stamp(start), _stamp(end))).fetchall()
@@ -344,7 +367,7 @@ def run(dws: Dws, conn, get_setting, set_setting) -> dict:
 
     # 1. 新消息：有名单就看名单上委员的全部消息（才能知道谁公布了），没名单只看带 @ 的
     fresh = [m for m in messages if _ms(m.get("createTime")) > cursor_ms]
-    candidates = [m for m in fresh if _sender(m) in ISSUERS] if ISSUERS else [m for m in fresh if "@" in _text(m)]
+    candidates = [m for m in fresh if issuer_of(m)] if ISSUERS else [m for m in fresh if "@" in _text(m)]
     announced, items, failed = [], [], False
     if candidates:
         members = dws.group_members(GROUP)
@@ -358,7 +381,7 @@ def run(dws: Dws, conn, get_setting, set_setting) -> dict:
             print(f"[punish] {stats['error']}", flush=True)
         for m in announced:
             conn.execute("INSERT OR IGNORE INTO punish_announcements (msg_id, group_id, issuer, issued_at) VALUES (?, ?, ?, ?)",
-                         (_msg_id(m), GROUP, _sender(m), _stamp(datetime.fromtimestamp(_ms(m.get("createTime")) / 1000, CN).replace(tzinfo=None))))
+                         (_msg_id(m), GROUP, issuer_of(m) or _sender(m), _stamp(datetime.fromtimestamp(_ms(m.get("createTime")) / 1000, CN).replace(tzinfo=None))))
         for it in items:
             m, u = it["message"], it["member"]
             issued = datetime.fromtimestamp(_ms(m.get("createTime")) / 1000, CN).replace(tzinfo=None)
@@ -367,7 +390,7 @@ def run(dws: Dws, conn, get_setting, set_setting) -> dict:
             cur = conn.execute(
                 "INSERT OR IGNORE INTO punishments (group_id, msg_id, msg_text, issuer, issued_at, member_open_id, member_name, "
                 "member_names, amount, reason, remind_at, escalate_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (GROUP, _msg_id(m), _text(m)[:1000], _sender(m), _stamp(issued), u["openDingtalkId"], names[0] if names else "?",
+                (GROUP, _msg_id(m), _text(m)[:1000], issuer_of(m) or _sender(m), _stamp(issued), u["openDingtalkId"], names[0] if names else "?",
                  json.dumps(names, ensure_ascii=False), it["amount"], it["reason"], _stamp(remind), _stamp(escalate_time(remind)), _stamp(now)))
             stats["new"] += cur.rowcount
     if fresh and not failed:

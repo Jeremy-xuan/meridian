@@ -23,7 +23,7 @@ MEMBERS = [
     {"openDingtalkId": "o-gong", "name": "宫一理", "memberGroupNick": "宫一理"},
 ]
 
-MSG = {"messageId": "m1", "sender": "李汶熹 Lizzy", "createTime": at("12-16 12:51"),
+MSG = {"messageId": "m1", "sender": "李汶熹 Lizzy", "senderId": "o-li", "createTime": at("12-16 12:51"),
        "text": "昨日卫生@周怡君 宿舍中午未打扫60个波比@吴宇轩 非厨房未打扫120个波比\n今日卫生@吴宇轩 非厨房未打扫60个波比，晚上请记得打扫@Ginsburg [送花花]"}
 CHAT = {"messageId": "m0", "sender": "吴宇轩", "createTime": at("12-16 12:40"), "text": "今天中午吃什么"}
 THREE = json.dumps({"announcements": [1], "punishments": [
@@ -57,7 +57,7 @@ class PunishTest(unittest.TestCase):
         self.prompts, self.reply = [], "{}"
         names = ("GROUP", "ISSUERS", "UTC_OFFSET", "REMIND_AT", "ESCALATE_AT", "DONE_EMOJI", "REPORT_TO", "SEND", "call_model", "_now")
         self.saved = {n: getattr(punish, n) for n in names}
-        punish.GROUP, punish.ISSUERS, punish.UTC_OFFSET = "g-world", set(), 7
+        punish.GROUP, punish.ISSUERS, punish.UTC_OFFSET = "g-world", {}, 7
         punish.REMIND_AT, punish.ESCALATE_AT, punish.DONE_EMOJI = "08:30", "11:00", "加一"
         punish.REPORT_TO, punish.SEND = "", False
         punish.call_model = lambda p: (self.prompts.append(p), self.reply)[1]
@@ -166,7 +166,7 @@ class PunishTest(unittest.TestCase):
 
     def test_issuers_list_and_daily_report(self):
         punish.SEND = True
-        punish.ISSUERS = {"李汶熹 Lizzy", "宫一理"}
+        punish.ISSUERS = punish._parse_issuers("李汶熹:o-li, 宫一理")  # 一个按 ID 认，一个按名字认
         punish.REPORT_TO = "吴宇轩"
         self.reply = THREE
         dws = FakeDws([CHAT, MSG])
@@ -178,7 +178,8 @@ class PunishTest(unittest.TestCase):
         report = [t for o, t in dws.dms if t.startswith("【惩罚日报】")]
         self.assertEqual(len(report), 1)
         self.assertIn("12-16 08:30 – 12-17 08:30", report[0])
-        self.assertIn("没有公布惩罚的委员：宫一理", report[0])  # 李汶熹公布了，宫一理没有
+        self.assertIn("没有公布惩罚的委员：宫一理", report[0])  # 李汶熹（按 ID 认出）公布了，宫一理没有
+        self.assertIn("吴宇轩 120个波比（非厨房未打扫（昨日））· 李汶熹 ", report[0])  # 日报里显示真名
         self.assertIn("吴宇轩 120个波比", report[0])
         n = len(dws.dms)
         self.run_round(dws)
@@ -195,6 +196,16 @@ class PunishTest(unittest.TestCase):
         self.assertEqual(len(dws.dms), 1)  # 只有日报，给同学的提醒没发
         self.assertEqual(dws.dms[0][0], "o-wu")
         self.assertIn("演练模式", dws.dms[0][1])
+
+    def test_issuer_matched_by_id_even_after_nick_change(self):
+        punish.ISSUERS = punish._parse_issuers("谢蓝萱:o-lucy")
+        renamed = {"messageId": "m9", "sender": "Lucy 逗（改了昵称）", "senderId": "o-lucy", "createTime": at("12-16 13:00"), "text": "今日卫生全部合格"}
+        other = {"messageId": "m8", "sender": "谢蓝萱", "senderId": "o-someone-else", "createTime": at("12-16 12:59"), "text": "@吴宇轩 冒名 60个波比"}
+        self.reply = json.dumps({"announcements": [1], "punishments": []})
+        self.run_round(FakeDws([other, renamed]))
+        self.assertIn("今日卫生全部合格", self.prompts[-1])
+        self.assertNotIn("冒名", self.prompts[-1])  # 只看 ID，名字一样也不算
+        self.assertEqual(self.conn.execute("SELECT issuer FROM punish_announcements").fetchone()[0], "谢蓝萱")
 
     def test_model_failure_keeps_cursor(self):
         self.reply = "我觉得没有"
