@@ -4981,6 +4981,14 @@
       openComposer({ scope: 'personal' });
       used = true;
     }
+    // 论坛注册成功页的“登录并绑定钉钉”会带 ?bind=dingtalk：登录回来直接打开绑定（已绑定就只打开个人弹层看状态）
+    if (p.get('bind') === 'dingtalk' && state.dingtalkEnabled) {
+      loadDingtalkBinding().then((b) => {
+        if (b && !b.bound) openDingTalkBindFromNotice();
+        else openSealPopover();
+      });
+      used = true;
+    }
     return used;
   }
 

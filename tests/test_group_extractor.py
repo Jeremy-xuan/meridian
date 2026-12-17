@@ -141,6 +141,20 @@ class GroupExtractorTest(unittest.TestCase):
         self.assertNotIn("confidence", prompt)
         self.assertNotIn("把握", prompt)
 
+    def test_existing_open_tasks_go_into_prompt_for_model_dedup(self):
+        """12-17 线上：催交消息被当成新待办（#31「填写美本和英本选校名单」/#32「填写美本/英本选校名单」）。
+        去重交给模型：把还没截止的待办列进提示词，让它判断新消息是不是其中某一件。"""
+        self.fake("[]")
+        existing = [{"id": 31, "title": "填写美本和英本选校名单", "due_at": "2026-12-17T23:59"}]
+        gx.extract([msg("m2", "选校还有没有填的同学，记得今天填一下哦。@所有人", sender="过俊杰")], {"m2"},
+                   ["全体通用"], NOW, existing=existing)
+        prompt = self.calls[-1]
+        self.assertIn("[#31] 2026-12-17 23:59 填写美本和英本选校名单", prompt)
+        for phrase in ("催交", "再提醒一次", "不要再输出", "下一次"):
+            self.assertIn(phrase, prompt)
+        gx.extract([msg("m1", "x")], {"m1"}, ["全体通用"], NOW)
+        self.assertIn("（目前没有）", self.calls[-1])
+
     def test_extract_stats_counts_expired_items(self):
         self.fake(json.dumps([
             {"title": "有效作业", "due_at": "2026-12-15T20:00", "reason": "全班作业"},

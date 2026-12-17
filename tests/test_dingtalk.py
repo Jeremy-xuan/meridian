@@ -517,6 +517,30 @@ class DingtalkWorkerTest(unittest.TestCase):
         self.assertEqual(row[0], "pending")
         db.close()
 
+    def test_3f_open_tasks_are_given_to_model_for_dedup(self):
+        """去重交给模型：还没截止的待办（已发布、待审核都算）列进提示词；过期的不列。"""
+        from datetime import datetime, timedelta, timezone
+        cn = timezone(timedelta(hours=8))
+        now_ms = int(time.time() * 1000)
+        db = self.db()
+        for title, due, status in (("填写美本和英本选校名单", "2099-12-17T23:59", "approved"),
+                                   ("待审的作文", "2099-12-18T23:59", "pending"),
+                                   ("早就过期的事", "2020-01-01T09:00", "approved")):
+            db.execute("INSERT INTO class_tasks (title, description, due_at, channel, approval_status, created_by, created_at, updated_at) "
+                       "VALUES (?, '', ?, '全体通用', ?, 1, '2026-12-17T11:00', '2026-12-17T11:00')", (title, due, status))
+        db.commit()
+        stamp = datetime.fromtimestamp((now_ms - 5000) / 1000, cn).strftime("%Y-%m-%d %H:%M:%S")
+        self.set_state({"messages": {"g-dedup": [
+            {"messageId": "d1", "sender": "过俊杰", "senderId": "s1", "text": "选校还有没有填的同学，记得今天填一下哦。@所有人", "createTime": stamp}]}})
+        FakeModel.prompts.clear()
+        FakeModel.reply = "[]"
+        self.worker(DINGTALK_GROUPS="g-dedup")
+        prompt = FakeModel.prompts[-1]
+        self.assertIn("2099-12-17 23:59 填写美本和英本选校名单", prompt)
+        self.assertIn("2099-12-18 23:59 待审的作文", prompt)
+        self.assertNotIn("早就过期的事", prompt)
+        db.close()
+
     def test_4_quiet_hours(self):
         import importlib
         os.environ["DINGTALK_QUIET_HOURS"] = "22:30-08:30"

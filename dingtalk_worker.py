@@ -171,6 +171,15 @@ def _split_units(fresh, is_allowed):
     return units
 
 
+def open_class_tasks(conn, limit: int = 80) -> list[dict]:
+    """还没截止的班级待办（已发布和待审核的都算），交给模型判断新消息是不是其中某一件。
+    每批现查：同一轮前面几批刚建的也要算进去。"""
+    rows = conn.execute(
+        "SELECT id, title, due_at FROM class_tasks WHERE due_at > ? ORDER BY due_at LIMIT ?",
+        (cn_now().strftime("%Y-%m-%dT%H:%M"), limit)).fetchall()
+    return [{"id": r["id"], "title": r["title"], "due_at": r["due_at"]} for r in rows]
+
+
 def ingest_groups(dws: Dws, conn) -> dict:
     """按群把新消息连同前面的消息一起交给模型。模型调用失败就停在这一批之前，下一轮重试。
 
@@ -217,7 +226,8 @@ def ingest_groups(dws: Dws, conn) -> dict:
                 estats = {"extracted": 0, "expired": 0}
                 try:
                     items = extract(window, {m.msg_id for m in unit_allowed}, channels, cn_now(),
-                                    stats=estats, group_name=group_names.get(group, ""))
+                                    stats=estats, group_name=group_names.get(group, ""),
+                                    existing=open_class_tasks(conn))
                 except Exception as e:
                     stats["errors"] += 1
                     print(f"[dingtalk] 群 {group} 提取失败，下一轮重试：{e}", flush=True)

@@ -51,6 +51,10 @@ PROMPT = """你在帮一个班级从钉钉群的聊天里整理「待办」（�
 标了（新）的是这次刚收到的消息，其余是之前的聊天，只用来理解上下文；只提取在（新）消息里出现的事。同一件事只输出一次。
 拿不准就不要提取，宁缺毋滥，不要编。
 
+**班级里已经有下面这些还没截止的待办**（编号、截止时间、标题）。（新）消息说的如果是其中某一件——催交、再提醒一次、补充要求、转发、换个说法、只是标题措辞不同——**不要再输出**，它已经在了。
+只有真正的另一件事才输出；同一类作业的**下一次**（比如下一个应交日的日记）截止不同，算另一件。
+{existing}
+
 现在是 {now}（北京时间）。这批消息来自钉钉群：{group_name}。可选 channel：{channels}，拿不准就填"全体通用"。
 
 聊天记录：
@@ -127,10 +131,17 @@ def _parse_array(raw: str) -> list:
     return obj
 
 
+def build_existing(existing: list[dict] | None) -> str:
+    """把还没截止的班级待办列给模型，由模型判断新消息是不是其中某件事（去重交给模型，不用字符串规则）。"""
+    lines = [f"[#{t['id']}] {str(t['due_at'])[:16].replace('T', ' ')} {t['title']}" for t in existing or []]
+    return "\n".join(lines) if lines else "（目前没有）"
+
+
 def extract(messages, new_ids: set[str], channels: list[str], now: datetime,
-            stats: dict | None = None, group_name: str = "") -> list[dict]:
+            stats: dict | None = None, group_name: str = "", existing: list[dict] | None = None) -> list[dict]:
     """返回模型提取出的事项。
 
+    existing 是班级里还没截止的待办（id、title、due_at），放进提示词让模型判断是否重复。
     模型调用失败、输出解析不了或时间字段完全不能用时抛异常——调用方据此不推进游标，下一轮重试。
     模型说不算（[]）就返回 []，照常推进游标。
     传入 stats 时会写入 extracted（模型给出几条）和 expired（因截止时间已过被丢弃几条）计数，
@@ -141,7 +152,7 @@ def extract(messages, new_ids: set[str], channels: list[str], now: datetime,
             stats.update(extracted=0, expired=0)
         return []
     prompt = PROMPT.format(now=now.strftime("%Y-%m-%d %H:%M（%a）"), channels="、".join(channels),
-                           group_name=group_name or "（未提供群名）",
+                           group_name=group_name or "（未提供群名）", existing=build_existing(existing),
                            transcript=build_transcript(messages, new_ids))
     err = ""
     for _ in range(2):  # 输出不合格时让模型自己修一次；仍不行就让调用方下一轮重来
