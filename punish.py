@@ -43,11 +43,13 @@ PROMPT = """你在帮一个班级整理群里给**具体某个人**记的「惩�
 - 只写了缺席、请假、迟到、早退，没有写惩罚数量的人，不算；
 - 同一个人在一条消息里有几项惩罚（比如昨天的 120 个、今天的 60 个），分开输出；
 - 规则说明（"违反手机规则的罚则是……"）不是给具体的人记的，不算；
-- 同一项惩罚在后面的消息里被重申或汇总（比如中午记过、晚上"今日卫生（最终）"又列一遍），只算一次，不要重复输出；
+- 同一项惩罚在后面的消息里被重申或汇总（比如中午记过、晚上"今日卫生（最终）"又列一遍），只算一次，不要重复输出。
+  判断是不是同一项，要看**是不是同一天的同一件事**："昨日""今日"按那条消息发出的日期算——
+  12-16 说的"昨日卫生"是 12-15 的检查，和 12-15 说的"昨日卫生"（12-14 的检查）不是同一项，即使写法一模一样也要输出；
   在原来基础上加罚（比如"晚上也没有打扫，120个波比"）是新的一项，要输出；
 - 说不清是谁，或者数量不明，就不要输出。
 
-下面是最近已经记过的惩罚（时间、成员、内容）。新消息只是在重申或汇总这些的，不要再输出：
+下面是最近 24 小时里已经记过的惩罚（记录时间、成员、内容）。新消息只是在重申或汇总其中同一天的同一件事的，不要再输出：
 {existing}
 
 只输出一个 JSON 数组，没有就输出 []，不要输出其他文字。每个元素：
@@ -195,7 +197,7 @@ def run(dws: Dws, conn, get_setting, set_setting) -> dict:
     if candidates:
         members = dws.group_members(GROUP)
         recent = conn.execute("SELECT issued_at, member_name, amount, reason FROM punishments WHERE group_id = ? AND issued_at > ? "
-                              "ORDER BY issued_at", (GROUP, _stamp(now - timedelta(days=3)))).fetchall()
+                              "ORDER BY issued_at", (GROUP, _stamp(now - timedelta(hours=24)))).fetchall()
         for it in extract(candidates, members, recent):
             m, u = it["message"], it["member"]
             issued = datetime.fromtimestamp(_ms(m.get("createTime")) / 1000, CN).replace(tzinfo=None)
