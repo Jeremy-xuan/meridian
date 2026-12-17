@@ -32,10 +32,11 @@ from dingtalk_cli import Dws, DwsError
 from group_senders import parse_group_names, parse_sender_rules
 from group_extractor import MODEL, extract
 from ingestor import _mark_duplicates
+import punish
 
 GROUPS = [g.strip() for g in os.environ.get("DINGTALK_GROUPS", "").split(",") if g.strip()]
 POLL_SECONDS = int(os.environ.get("DINGTALK_POLL_SECONDS", "1800"))  # 30 分钟一轮（Jeremy 定）
-REMIND_MINUTES = [int(x) for x in os.environ.get("DINGTALK_REMIND_MINUTES", "1440,60").split(",") if x.strip()]
+REMIND_MINUTES = [int(x) for x in os.environ.get("DINGTALK_REMIND_MINUTES", "1440,180").split(",") if x.strip()]
 SITE_HINT = os.environ.get("PUBLIC_URL", "MERIDIAN")
 FIRST_READ_HOURS = 24  # 第一次读一个群只往回看 24 小时，不把历史消息一次性灌进来
 CODE_TTL_SECONDS = 600
@@ -453,6 +454,8 @@ def run_round(dws: Dws) -> dict:
             if quiet:
                 status["ingested"] = "夜间不读群"
             steps = [] if quiet else [("ingested", lambda: ingest_groups(dws, conn))]
+            if not quiet and punish.GROUP:
+                steps.append(("punish", lambda: punish.run(dws, conn, get_setting, set_setting)))
             steps += [("bind", lambda: process_bind_requests(dws, conn)),
                       ("push", lambda: push_tasks(dws, conn))]
             for name, step in steps:

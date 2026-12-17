@@ -284,11 +284,11 @@ class DingtalkWorkerTest(unittest.TestCase):
     def test_2c_past_reminder_is_skipped_not_fatal(self):
         from datetime import datetime, timedelta, timezone
         cn = timezone(timedelta(hours=8))
-        due = (datetime.now(cn) + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")
+        due = (datetime.now(cn) + timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M")
         db = self.db()
         uid = db.execute("SELECT id FROM users WHERE forum_id = 201").fetchone()[0]
         cur = db.execute("INSERT INTO class_tasks (title, description, due_at, channel, default_priority, approval_status, created_by, created_at, updated_at) "
-                         "VALUES ('三小时后截止的临时任务', '', ?, '全体通用', 'medium', 'approved', ?, '2026-12-14T10:00:00', '2026-12-14T10:00:00')", (due, uid))
+                         "VALUES ('五小时后截止的临时任务', '', ?, '全体通用', 'medium', 'approved', ?, '2026-12-14T10:00:00', '2026-12-14T10:00:00')", (due, uid))
         tid = cur.lastrowid
         db.commit()
         self.set_state({"people": [{"userId": "dt-wang", "name": "王同学"}]})
@@ -296,7 +296,7 @@ class DingtalkWorkerTest(unittest.TestCase):
         res = self.worker()
         self.assertEqual(res["push"]["errors"], 0)
         self.assertEqual(len([c for c in self.calls() if c[:3] == ["todo", "task", "create"]]), 1)
-        self.assertEqual(len([c for c in self.calls() if c[:3] == ["todo", "task", "add-reminder"]]), 1)  # 只加 60 分钟那条
+        self.assertEqual(len([c for c in self.calls() if c[:3] == ["todo", "task", "add-reminder"]]), 1)  # 提前一天的已过，只加截止前 3 小时那条
         row = db.execute("SELECT reminders_done, last_error FROM dingtalk_push WHERE class_task_id = ?", (tid,)).fetchone()
         self.assertEqual(row[0], 2)
         self.assertEqual(row[1], "")
