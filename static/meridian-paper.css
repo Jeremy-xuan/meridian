@@ -749,42 +749,92 @@ body {
   color: var(--ink-3);
 }
 .arch-v2-slipcases {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 14px;
-  padding-top: 10px;
-  border-bottom: 3px solid var(--line-2);
+  gap: 16px;
+  padding: 20px 8px 0 2px;
+  border-bottom: 1.5px solid var(--ink);
+  box-shadow: 0 12px 18px -14px rgba(29, 27, 23, 0.35);
+}
+.arch-v2-slipcases.is-stacked {
+  flex-wrap: nowrap;
+  gap: 0;
+  overflow-x: auto;
+  padding: 28px 16px 0 2px;
+  scrollbar-width: thin;
 }
 .arch-v2-slipcase {
-  width: 138px;
-  height: 176px;
-  background: var(--recessed);
+  position: relative;
+  width: 136px;
+  height: 174px;
+  flex-shrink: 0;
+  background-color: var(--recessed);
+  background-image: linear-gradient(105deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.06) 35%, transparent 62%, rgba(29, 27, 23, 0.07) 100%);
   border: 1px solid var(--line-2);
   border-bottom: 0;
-  padding: 12px;
+  padding: 12px 12px 11px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   text-align: left;
   cursor: pointer;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.18s ease;
+  z-index: 1;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.65),
+    inset -2px 0 4px rgba(29, 27, 23, 0.06),
+    0 2px 6px -2px rgba(29, 27, 23, 0.12);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.18s ease, background-color 0.18s ease;
 }
-.arch-v2-slipcase:hover {
-  transform: translateY(-10px);
-  border-color: var(--ink-2);
-  box-shadow: 0 12px 24px -10px rgba(29, 27, 23, 0.26);
+.arch-v2-slipcases.is-stacked .arch-v2-slipcase {
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.65),
+    -10px 0 20px -8px rgba(29, 27, 23, 0.24);
+}
+.arch-v2-slipcases.is-stacked .arch-v2-slipcase:not(:first-child) {
+  margin-left: -46px;
+}
+.arch-v2-slipcase:hover,
+.arch-v2-slipcase:focus-visible {
+  z-index: 40;
+  transform: translateY(-12px);
+  border-color: var(--ink);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.8),
+    0 20px 34px -12px rgba(29, 27, 23, 0.30);
+}
+.arch-v2-slipcases.is-stacked .arch-v2-slipcase:hover,
+.arch-v2-slipcases.is-stacked .arch-v2-slipcase:focus-visible {
+  transform: translateY(-16px) scale(1.02);
+  border-color: var(--ink);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.8),
+    0 24px 40px -12px rgba(29, 27, 23, 0.36);
+}
+.arch-v2-slipcase-toprow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.arch-v2-slipcase-idx {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: var(--ink-3);
 }
 .arch-v2-slipcase-band {
-  height: 6px;
-  width: 100%;
+  height: 2px;
+  flex: 1;
   background: var(--bronze);
-  opacity: 0.85;
+  opacity: 0.55;
 }
 .arch-v2-slipcase-label {
   background: var(--sheet);
   border: 1px solid var(--line);
-  padding: 10px;
+  box-shadow: inset 0 1px 2px rgba(29, 27, 23, 0.04);
+  padding: 10px 9px;
   margin: auto 0;
 }
 .arch-v2-slipcase-title {
@@ -827,44 +877,155 @@ body {
 }
 
 .arch-v2-spines-ledge {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
-  padding-top: 14px;
-  border-bottom: 3px solid var(--ink);
+  gap: 24px 3px;
+  padding: 18px 8px 0 2px;
+  border-bottom: 1.5px solid var(--ink);
+  box-shadow: 0 12px 20px -14px rgba(29, 27, 23, 0.38);
 }
 .arch-v2-spine {
   position: relative;
-  width: 62px;
+  width: 56px;
+  flex-shrink: 0;
   border: 1px solid var(--line-2);
   border-bottom: 0;
-  background: var(--sheet);
+  border-radius: 2px 2px 0 0;
+  background-color: var(--sheet);
+  /* Real cylindrical spine shading + subtle left/right French-groove crease */
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.55) 0%,
+    rgba(29, 27, 23, 0.06) 7%,
+    rgba(255, 255, 255, 0.32) 14%,
+    transparent 52%,
+    rgba(29, 27, 23, 0.06) 86%,
+    rgba(29, 27, 23, 0.18) 95%,
+    rgba(29, 27, 23, 0.28) 100%
+  );
   color: var(--ink);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 6px;
+  padding: 13px 5px 10px;
   cursor: pointer;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.18s ease;
+  z-index: 1;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.72),
+    2px 0 6px -2px rgba(29, 27, 23, 0.18);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.18s ease;
 }
-.arch-v2-spine:hover {
-  transform: translateY(-10px);
-  border-color: var(--ink-2);
-  box-shadow: 0 12px 24px -10px rgba(29, 27, 23, 0.28);
-}
-.arch-v2-spine.is-pinned {
-  background: var(--ink);
-  color: var(--paper);
+.arch-v2-spine:hover,
+.arch-v2-spine:focus-visible {
+  z-index: 40;
+  transform: translateY(-13px);
   border-color: var(--ink);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.85),
+    0 20px 32px -12px rgba(29, 27, 23, 0.36);
 }
+
+/* Variant 1: 纤薄口袋小册 (Slim Pamphlet) */
+.arch-v2-spine.spine-v-thin {
+  background-color: var(--paper);
+  padding: 11px 3px 9px;
+}
+.arch-v2-spine.spine-v-thin .arch-v2-spine-title {
+  font-size: 11.5px;
+  letter-spacing: 0.05em;
+  max-height: 150px;
+}
+
+/* Variant 2: 布面精装厚典 (Linen Hardcover with fine double bronze bands) */
+.arch-v2-spine.spine-v-cloth {
+  background-color: #ebe3d3;
+  border-color: rgba(125, 106, 79, 0.7);
+  padding: 15px 6px 12px;
+}
+.arch-v2-spine.spine-v-cloth::before,
+.arch-v2-spine.spine-v-cloth::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 3px;
+  border-top: 1px solid rgba(125, 106, 79, 0.5);
+  border-bottom: 1px solid rgba(125, 106, 79, 0.3);
+}
+.arch-v2-spine.spine-v-cloth::before { top: 44px; }
+.arch-v2-spine.spine-v-cloth::after { bottom: 32px; }
+
+/* Variant 3: 裱贴纸标平装本 (Softcover with debossed title plate) */
+.arch-v2-spine.spine-v-obi {
+  background-color: var(--sheet);
+}
+.arch-v2-spine.spine-v-obi .arch-v2-spine-title {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 2px rgba(29, 27, 23, 0.04);
+  padding: 9px 4px;
+}
+
+/* Variant 4: 朱红天头专刊 (Editorial Edition with crisp left accent) */
+.arch-v2-spine.spine-v-stitched {
+  background-color: var(--sheet);
+  box-shadow:
+    inset 2.5px 0 0 var(--signal),
+    inset 0 2px 0 rgba(255, 255, 255, 0.72),
+    2px 0 6px -2px rgba(29, 27, 23, 0.18);
+}
+
+/* Variant 5: 档案硬壳卷本 (Archival Board Volume) */
+.arch-v2-spine.spine-v-folio {
+  background-color: #f3ede0;
+}
+
+/* Pinned Special Collector's Hardcover (深墨典藏版) */
+.arch-v2-spine.is-pinned {
+  background-color: #1c1a16;
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(0, 0, 0, 0.18) 8%,
+    rgba(255, 255, 255, 0.08) 16%,
+    transparent 54%,
+    rgba(0, 0, 0, 0.42) 100%
+  );
+  color: #f3ecdd;
+  border-color: #1c1a16;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    3px 0 8px -2px rgba(0, 0, 0, 0.35);
+}
+.arch-v2-spine.is-pinned::before,
+.arch-v2-spine.is-pinned::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  height: 3px;
+  border-top: 1px solid rgba(201, 178, 143, 0.45);
+  border-bottom: 1px solid rgba(201, 178, 143, 0.25);
+}
+.arch-v2-spine.is-pinned::before { top: 42px; }
+.arch-v2-spine.is-pinned::after { bottom: 30px; }
+.arch-v2-spine.is-pinned .arch-v2-spine-title {
+  background: transparent;
+  border-color: rgba(243, 236, 221, 0.22);
+  box-shadow: none;
+}
+
 .arch-v2-spine.is-pending {
   border-style: dashed;
   border-bottom: 0;
   border-color: var(--signal);
 }
 .arch-v2-spine-top {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -872,33 +1033,37 @@ body {
   width: 100%;
 }
 .arch-v2-headband {
-  width: 28px;
-  height: 2.5px;
+  width: 22px;
+  height: 2px;
   display: block;
 }
 .arch-v2-code {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   letter-spacing: 0.08em;
 }
 .arch-v2-broken-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--signal);
 }
 .arch-v2-spine-title {
+  position: relative;
+  z-index: 2;
   writing-mode: vertical-rl;
   text-orientation: mixed;
   font-family: var(--font-display);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  max-height: 148px;
+  letter-spacing: 0.07em;
+  max-height: 185px;
   overflow: hidden;
   line-height: 1.25;
 }
 .arch-v2-spine-foot {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -906,8 +1071,50 @@ body {
   width: 100%;
 }
 .arch-v2-spine-rule {
-  width: 24px;
+  width: 20px;
   height: 1px;
   background: currentColor;
-  opacity: 0.25;
+  opacity: 0.22;
+}
+
+/* Instant Archival Floating Tooltip */
+.arch-v2-hover-tip {
+  position: fixed;
+  z-index: 120;
+  max-width: 290px;
+  padding: 10px 13px;
+  background: #1c1a16;
+  color: #f3ecdd;
+  border: 1px solid rgba(243, 236, 221, 0.14);
+  border-top: 2px solid var(--signal);
+  box-shadow: 0 16px 32px -10px rgba(18, 17, 14, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.08s ease, transform 0.08s ease;
+}
+.arch-v2-hover-tip.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.arch-v2-tip-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #eb8a73;
+  margin-bottom: 3px;
+}
+.arch-v2-tip-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--paper);
+  word-break: break-word;
+}
+.arch-v2-tip-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.78;
+  line-height: 1.4;
 }

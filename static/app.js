@@ -2849,13 +2849,114 @@
     `;
   }
 
+  function archiveSpineDesign(it, idx) {
+    const title = String(it.title || '');
+    const cjkLen = Array.from(title).reduce((sum, ch) => sum + (/[\x00-\xff]/.test(ch) ? 0.56 : 1), 0);
+    let w, h;
+    if (cjkLen <= 7) {
+      w = 40;
+      h = [204, 214, 208][idx % 3];
+    } else if (cjkLen <= 11) {
+      w = 50;
+      h = [226, 238, 232][idx % 3];
+    } else if (cjkLen <= 14.5) {
+      w = 62;
+      h = [248, 260, 254][idx % 3];
+    } else {
+      w = 76;
+      h = [274, 286, 280][idx % 3];
+    }
+
+    let cls = 'spine-v-obi';
+    let eyelet = false;
+    let ribbon = Boolean(it.is_pinned);
+    let stitched = false;
+    let obi = false;
+
+    if (it.template_milestones && it.template_milestones.length) {
+      cls = 'spine-v-stitched';
+      stitched = true;
+      ribbon = true;
+    } else if (it.item_type === 'link') {
+      cls = 'spine-v-cloth';
+      w = Math.max(w, 62);
+      h = Math.max(h, 252);
+    } else if (it.item_type === 'bookmark') {
+      cls = 'spine-v-thin';
+      ribbon = true;
+    } else if (it.item_type === 'file') {
+      cls = 'spine-v-folio';
+      eyelet = true;
+    } else {
+      const cycle = idx % 3;
+      if (cycle === 0) {
+        cls = 'spine-v-obi';
+        obi = true;
+      } else if (cycle === 1) {
+        cls = 'spine-v-stitched';
+        stitched = true;
+      } else {
+        cls = 'spine-v-folio';
+        eyelet = true;
+      }
+    }
+
+    return { cls, w, h, eyelet, ribbon, stitched, obi };
+  }
+
+  let _archTipEl = null;
+  function showArchHoverTip(target) {
+    if (!target) return;
+    if (!_archTipEl) {
+      _archTipEl = document.createElement('div');
+      _archTipEl.id = 'arch-v2-hover-tip';
+      _archTipEl.className = 'arch-v2-hover-tip';
+      _archTipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(_archTipEl);
+    }
+    const kicker = target.dataset.tipKicker || '';
+    const title = target.dataset.tipTitle || '';
+    const sub = target.dataset.tipSub || '';
+    if (!title) return;
+    _archTipEl.innerHTML = `
+      ${kicker ? `<div class="arch-v2-tip-kicker">${esc(kicker)}</div>` : ''}
+      <div class="arch-v2-tip-title">${esc(title)}</div>
+      ${sub ? `<div class="arch-v2-tip-sub">${esc(sub)}</div>` : ''}
+    `;
+    _archTipEl.classList.add('visible');
+    const r = target.getBoundingClientRect();
+    const tw = _archTipEl.offsetWidth || 240;
+    const th = _archTipEl.offsetHeight || 72;
+    const liftReserve = target.closest('.arch-v2-slipcases.is-stacked') ? 30 : 24;
+    const left = Math.max(12, Math.min(window.innerWidth - tw - 12, r.left + r.width / 2 - tw / 2));
+    const top = r.top - th - liftReserve >= 8 ? r.top - th - liftReserve : Math.min(window.innerHeight - th - 12, r.bottom + 14);
+    _archTipEl.style.left = `${Math.round(left)}px`;
+    _archTipEl.style.top = `${Math.round(top)}px`;
+  }
+  function hideArchHoverTip() {
+    if (_archTipEl) _archTipEl.classList.remove('visible');
+  }
+
+  function syncArchStackedShelves() {
+    $$('.arch-v2-slipcases').forEach((ledge) => {
+      const count = ledge.children.length;
+      if (!count || ledge.clientWidth <= 0) return;
+      const needed = count * 138 + Math.max(0, count - 1) * 14;
+      const stacked = needed > ledge.clientWidth;
+      ledge.classList.toggle('is-stacked', stacked);
+      const hint = ledge.closest('section')?.querySelector('.arch-v2-shelf-head span');
+      if (hint) {
+        hint.textContent = stacked ? '已半叠收纳 · 悬停凸起预览' : '轻点抽开函套';
+      }
+    });
+  }
+
   function renderArchiveV2Spines(host, levelFolders, levelItems, isRoot, scope = 'class') {
     const isPriv = scope === 'personal';
     if (!levelFolders.length && !levelItems.length) {
       host.innerHTML = `<div class="empty-stage" style="padding:42px 16px"><h3>${isPriv ? (isRoot ? '私人资料柜还是空的' : '这个私人文件夹还是空的') : isRoot ? '当前大库暂无文件夹与根目录资料' : '这个文件夹里还没有内容'}</h3><p>${isPriv ? '点击右上角「+ 新建私人文件夹」或「存入私人资料」，安全保存仅自己可见的文书初稿、Brag Sheet 与成绩记录。' : '点击上方「+ 新建文件夹」或「上传 / 收录资料」即可开始沉淀内容。'}</p></div>`;
       return;
     }
-    const heights = [248, 232, 260, 240];
     host.innerHTML = `
       <div class="arch-v2-shelf-wrap ${isPriv ? 'is-private' : ''}">
         ${
@@ -2868,9 +2969,12 @@
                 <div class="arch-v2-slipcases">
                   ${levelFolders
                     .map(
-                      (f) => `
-                    <button type="button" class="arch-v2-slipcase" data-action="arch-open-folder" data-scope="${scope}" data-id="${f.id}" title="${esc(f.description || f.name)}">
-                      <span class="arch-v2-slipcase-band"></span>
+                      (f, idx) => `
+                    <button type="button" class="arch-v2-slipcase" data-action="arch-open-folder" data-scope="${scope}" data-id="${f.id}" data-tip-kicker="${esc(f.shelf ? `档案函套 · ${f.shelf}` : '档案函套')}" data-tip-title="${esc(f.name)}" data-tip-sub="${esc(`${f.subfolder_count ? `${f.subfolder_count} 子夹 · ` : ''}${f.item_count} 份资料 · @${f.creator_name || '同学'}${f.description ? ` · ${f.description}` : ''}`)}">
+                      <div class="arch-v2-slipcase-toprow">
+                        <span class="arch-v2-slipcase-idx">${pad(idx + 1)}</span>
+                        <span class="arch-v2-slipcase-band"></span>
+                      </div>
                       <div class="arch-v2-slipcase-label">
                         <div class="arch-v2-slipcase-title">${esc(f.name)}</div>
                         <div class="arch-v2-slipcase-meta">${f.subfolder_count ? `${f.subfolder_count} 夹 · ` : ''}${f.item_count} 卷</div>
@@ -2897,11 +3001,15 @@
                   ${levelItems
                     .map((it, idx) => {
                       const sm = archiveSpineMeta(it);
-                      const h = heights[idx % heights.length];
+                      const design = archiveSpineDesign(it, idx);
                       const isPinned = Boolean(it.is_pinned);
                       const isPending = it.approval_status === 'pending';
+                      const subParts = [`@${it.creator_name || '同学'}`];
+                      if (it.declared_size) subParts.push(it.declared_size);
+                      if ((it.tags || []).length) subParts.push(it.tags.slice(0, 3).map((t) => `#${t}`).join(' '));
+                      if (it.link_broken_count > 0) subParts.push(`⚠ ${it.link_broken_count}人反馈失效`);
                       return `
-                        <button type="button" class="arch-v2-spine ${isPinned ? 'is-pinned' : ''} ${isPending ? 'is-pending' : ''}" style="height:${h}px" data-action="open-archive-item" data-id="${it.id}" title="${esc(it.title)}">
+                        <button type="button" class="arch-v2-spine ${design.cls} ${isPinned ? 'is-pinned' : ''} ${isPending ? 'is-pending' : ''}" style="width:${design.w}px;height:${design.h}px" data-action="open-archive-item" data-id="${it.id}" data-tip-kicker="${esc(`${sm.label} · ${it.channel} · v${it.version_num || 1}${isPinned ? ' · ★置顶' : ''}`)}" data-tip-title="${esc(it.title)}" data-tip-sub="${esc(subParts.join(' · '))}">
                           <div class="arch-v2-spine-top">
                             <span class="arch-v2-headband" style="background:${isPinned ? 'var(--signal)' : sm.color}"></span>
                             <span class="arch-v2-code" style="color:${isPinned ? 'var(--paper)' : sm.color}">${sm.code}</span>
@@ -2910,7 +3018,7 @@
                           <div class="arch-v2-spine-title">${esc(it.title)}</div>
                           <div class="arch-v2-spine-foot">
                             <span class="arch-v2-spine-rule"></span>
-                            <span class="mono-xs" style="opacity:0.72">v${it.version_num || 1}</span>
+                            ${design.eyelet && !isPinned ? `<span class="arch-v2-eyelet" style="width:7px;height:7px"></span>` : `<span class="mono-xs" style="opacity:0.72">v${it.version_num || 1}</span>`}
                           </div>
                         </button>`;
                     })
@@ -2921,6 +3029,8 @@
         </section>
       </div>
     `;
+    hideArchHoverTip();
+    syncArchStackedShelves();
   }
 
   function renderArchiveGalleryView() {
@@ -5024,7 +5134,29 @@
     });
     window.addEventListener('resize', () => {
       if (state.realm === 'ddl' && state.ddlLens === 'quad') renderQuadrantView();
+      if (state.realm === 'archive') {
+        hideArchHoverTip();
+        syncArchStackedShelves();
+      }
     });
+    document.addEventListener('mouseover', (e) => {
+      const tipEl = e.target.closest('[data-tip-title]');
+      if (tipEl) showArchHoverTip(tipEl);
+    });
+    document.addEventListener('mouseout', (e) => {
+      const fromEl = e.target.closest('[data-tip-title]');
+      if (!fromEl) return;
+      const toEl = e.relatedTarget?.closest?.('[data-tip-title]');
+      if (toEl !== fromEl) hideArchHoverTip();
+    });
+    document.addEventListener('focusin', (e) => {
+      const tipEl = e.target.closest('[data-tip-title]');
+      if (tipEl) showArchHoverTip(tipEl);
+    });
+    document.addEventListener('focusout', (e) => {
+      if (e.target.closest('[data-tip-title]')) hideArchHoverTip();
+    });
+    document.addEventListener('scroll', hideArchHoverTip, true);
 
     $('#plaza-create-btn').addEventListener('click', () => openComposer({ scope: 'class' }));
 
