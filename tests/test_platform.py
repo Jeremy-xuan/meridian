@@ -184,7 +184,7 @@ class PlatformModeTest(unittest.TestCase):
         self.assertIn(self.request("POST", "/api/personal-tasks", {"title": "不传隐私字段", "due_at": "2026-12-20T23:59"}, h)[0], (200, 201))
         mine = json.loads(self.request("GET", "/api/tasks/my", headers={"Cookie": cookie})[3])
         task = next(t for t in mine["personal_tasks"] if t["title"] == "不传隐私字段")
-        self.assertTrue(task["is_private"])
+        self.assertFalse(task["is_private"])
         self.assertEqual(json.loads(self.request("GET", "/api/integrations/logs", headers={"Cookie": cookie})[3])["logs"], [])
 
     def test_legacy_local_account_is_not_accepted(self):

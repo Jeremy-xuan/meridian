@@ -1266,7 +1266,7 @@ class DDLHandler(BaseHTTPRequestHandler):
             channel = str(data.get("channel", "个人事务")).strip() or "个人事务"
             tags = normalize_tags_to_str(data.get("tags", ""))
             priority = str(data.get("priority", "medium")).strip().lower()
-            is_private = 1 if data.get("is_private", True) else 0  # 不传就按私密处理
+            is_private = 1 if data.get("is_private", False) else 0  # 默认不开启防窥，由用户主动开启
 
             if not title or len(title) > 120:
                 return self.send_error_json("请输入 1-120 字的任务标题", 400)
@@ -1276,6 +1276,23 @@ class DDLHandler(BaseHTTPRequestHandler):
                 return self.send_error_json("开始时间不能晚于结束/截止时间", 400)
             if priority not in VALID_PRIORITIES:
                 return self.send_error_json("重要等级无效", 400)
+
+            # Prevent accidental double-submit creating duplicate personal tasks within 5 seconds
+            recent_dup = conn.execute(
+                """
+                SELECT id, created_at FROM personal_tasks
+                WHERE user_id = ? AND title = ? AND COALESCE(start_at, '') = ? AND due_at = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (user["id"], title, start_at or "", due_at),
+            ).fetchone()
+            if recent_dup:
+                try:
+                    prev_dt = datetime.fromisoformat(recent_dup["created_at"])
+                    if abs((datetime.now() - prev_dt).total_seconds()) <= 5:
+                        return self.send_json({"id": recent_dup["id"], "ok": True, "deduped": True}, status=200)
+                except Exception:
+                    pass
 
             ts = now_iso()
             cur = conn.execute(

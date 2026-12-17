@@ -227,6 +227,7 @@ def init_db(seed_demo: bool = False) -> None:
                 shelf TEXT NOT NULL DEFAULT '大学申请',
                 shelf_id INTEGER DEFAULT NULL REFERENCES archive_shelves(id) ON DELETE SET NULL,
                 channel TEXT NOT NULL DEFAULT '全体通用',
+                channels TEXT NOT NULL DEFAULT '[]',
                 folder_id INTEGER DEFAULT NULL REFERENCES archive_folders(id) ON DELETE SET NULL,
                 item_type TEXT NOT NULL DEFAULT 'file',
                 scope TEXT NOT NULL DEFAULT 'class',
@@ -321,6 +322,7 @@ def init_db(seed_demo: bool = False) -> None:
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_forum_id ON users(forum_id)")
         _ensure_column(conn, "archive_items", "folder_id", "INTEGER DEFAULT NULL REFERENCES archive_folders(id) ON DELETE SET NULL")
         _ensure_column(conn, "archive_items", "shelf_id", "INTEGER DEFAULT NULL REFERENCES archive_shelves(id) ON DELETE SET NULL")
+        _ensure_column(conn, "archive_items", "channels", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "archive_folders", "shelf_id", "INTEGER DEFAULT NULL REFERENCES archive_shelves(id) ON DELETE SET NULL")
 
         # Default settings
