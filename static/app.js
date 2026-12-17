@@ -46,6 +46,7 @@
     myPersonalTasks: [],
     allClassTasks: [],
     pendingCount: 0,
+    plazaSelectedProposals: new Set(), // 公共广场「提议队列」里勾选待批量审核的提议 id
     adminMembers: [],
 
     theme: localStorage.getItem('meridian_theme') || 'day',
@@ -138,6 +139,15 @@
     adminDtAutoApprove: true,
     adminDtToken: '',
 
+    // DingTalk reminder binding (popover state + todo-page nudge)
+    dingtalkEnabled: false,
+    dtBinding: null,
+
+    // 上次来访后新增的、我已订阅且未完成的公共 DDL（由 created_at 与本地 last-seen 比较得出）
+    newDdlTasks: [],
+    // 服务端无时区时间（created_at）→ 真实 epoch 的修正量；由 /api/health 的墙钟 + HTTP Date 头推得
+    serverTzOffsetMs: null,
+
     // Interactive Spotlight Onboarding Tour
     tourActive: false,
     tourIdx: 0,
@@ -191,6 +201,33 @@
     if (!str) return new Date(8640000000000000);
     const norm = str.length === 16 ? `${str}:00` : str;
     return new Date(norm);
+  }
+
+  // 服务端 created_at 是无时区的服务器本地墙钟字符串（生产容器 TZ=Asia/Shanghai，如 2026-12-16T21:49:57；
+  // 本地按 README 启动时则是本机时区）。Date 会把无时区字符串当成本机时区解析，不能直接用。
+  // 优先用 /api/health 的服务器墙钟 + HTTP Date（UTC）推得服务端时区修正量；拿不到时按北京时间（+08:00）兜底。
+  function parseServerStampMs(str) {
+    if (!str) return NaN;
+    const s = String(str).trim().replace(' ', 'T');
+    if (/([zZ]|[+-]\d{2}:?\d{2})$/.test(s)) return Date.parse(s);
+    if (Number.isFinite(state.serverTzOffsetMs)) return Date.parse(`${s}Z`) - state.serverTzOffsetMs;
+    return Date.parse(`${s}+08:00`);
+  }
+
+  // 服务器本地墙钟 → 真实 epoch 的偏移。只取一次；失败则保留 null（下个数据集刷新再试）。
+  async function syncServerClock() {
+    try {
+      const res = await fetch('/api/health', { credentials: 'same-origin', cache: 'no-store' });
+      const dateHeader = res.headers.get('Date');
+      const data = await res.json();
+      const headerUtc = dateHeader ? Date.parse(dateHeader) : NaN;
+      const wallAsUtc = data && data.time ? Date.parse(`${String(data.time).replace(' ', 'T')}Z`) : NaN;
+      if (Number.isFinite(headerUtc) && Number.isFinite(wallAsUtc)) {
+        state.serverTzOffsetMs = wallAsUtc - headerUtc;
+      }
+    } catch {
+      /* 拿不到就按 +08:00 兜底 */
+    }
   }
 
   function toInputDT(d) {
@@ -394,6 +431,8 @@
   // ==================== DATA LOADING ====================
 
   async function refreshAllData() {
+    // 先补齐服务端时区修正量，让 created_at 与“上次来访”的本地 epoch 比较不受浏览器/服务器时区影响
+    if (state.serverTzOffsetMs === null) await syncServerClock();
     const [myRes, classRes, meRes, archRes] = await Promise.all([
       api('/api/tasks/my'),
       api('/api/class-tasks'),
@@ -410,6 +449,8 @@
     state.myPersonalTasks = myRes.personal_tasks || [];
     state.allClassTasks = classRes.tasks || [];
     state.pendingCount = state.allClassTasks.filter((t) => t.approval_status === 'pending').length;
+    // 必须在任何渲染/同步徽标之前算好：首次访问只写基线，之后按 created_at 比较
+    refreshDdlNewState();
     state.archiveItems = archRes.items || [];
     state.archiveFolders = archRes.folders || [];
     state.archiveShelves = archRes.shelves || [];
@@ -464,6 +505,15 @@
       pb.classList.add('hidden');
     }
 
+    // 01 刻线待办上的「新增公共 DDL」徽标：复用 .vd-badge，和 03 广场的待审核徽标互不干扰
+    const ndb = $('#dock-new-ddl-badge');
+    if (ndb) {
+      const nNewDdl = (state.newDdlTasks || []).length;
+      ndb.textContent = nNewDdl > 99 ? '99+' : String(nNewDdl);
+      ndb.classList.toggle('hidden', nNewDdl === 0);
+      ndb.title = nNewDdl ? `上次来访后新增 ${nNewDdl} 条公共 DDL` : '';
+    }
+
     const apb = $('#dock-arch-pending-badge');
     const brokenAlerts = getBrokenAlertItems();
     const pendingTotal = isAdmin || leadMode ? (state.archivePendingCount || 0) + (state.archivePendingShelvesCount || 0) : 0;
@@ -479,15 +529,19 @@
     const navChip = $('#archive-pending-nav-chip');
     if (navChip) {
       if (brokenAlerts.length > 0) {
+        navChip.classList.remove('hidden');
         navChip.textContent = `⚠ ${brokenAlerts.length}`;
         navChip.style.background = 'var(--signal)';
         navChip.style.color = '#fff';
       } else if ((isAdmin || leadMode) && pendingTotal > 0) {
+        navChip.classList.remove('hidden');
         navChip.textContent = `待办 ${pendingTotal}`;
         navChip.style.background = 'var(--signal)';
         navChip.style.color = '#fff';
       } else {
-        navChip.textContent = '二期';
+        // 资料集合库已经上线，不再自我标“二期”；没有待处理事项就把角标藏起来
+        navChip.textContent = '';
+        navChip.classList.add('hidden');
         navChip.style.background = '';
         navChip.style.color = '';
       }
@@ -522,23 +576,31 @@
   // 验证码由服务器上的公共钉钉账号（站长）私信发出；这里只显示状态、收名字和验证码。
 
   async function loadDingtalkBinding() {
-    if (!state.dingtalkEnabled) return;
+    if (!state.dingtalkEnabled) return null;
     try {
-      renderDingtalkBinding(await api('/api/dingtalk/binding'));
+      const b = await api('/api/dingtalk/binding');
+      renderDingtalkBinding(b);
+      return b;
     } catch {
       /* 弹层里的状态，取不到就先不显示 */
+      return null;
     }
   }
 
   function renderDingtalkBinding(b) {
+    if (!b) return;
+    state.dtBinding = b;
     const req = b.request;
     const status = $('#pop-dt-status');
     const row = $('#pop-dt-row');
     const input = $('#pop-dt-input');
     const action = $('#pop-dt-action');
+    const steps = $('#pop-dt-steps');
+    const submit = $('#pop-dt-submit');
     $('#pop-dt').classList.toggle('hidden', !b.enabled);
     row.classList.add('hidden');
     action.classList.remove('hidden');
+    if (steps) steps.classList.toggle('hidden', Boolean(b.bound));
     clearTimeout(state.dtPoll);
     if (!req || req.status !== 'lookup') state.dtPolls = 0;
     if (b.bound) {
@@ -556,13 +618,169 @@
       input.placeholder = '6 位验证码';
       input.value = '';
       input.dataset.mode = 'code';
+      if (submit) submit.textContent = '完成绑定';
       action.textContent = '重新申请';
       action.dataset.mode = 'start';
     } else {
       status.textContent = req ? req.message : '绑定后，班级 DDL 会自动推到你的钉钉待办，截止前提醒。';
       action.textContent = '绑定钉钉';
       action.dataset.mode = 'start';
+      if (submit) submit.textContent = '发验证码';
     }
+    renderTodoNotices();
+  }
+
+  // ---------- 站内轻提示：上次来访后新增的公共 DDL / 钉钉绑定入口 ----------
+
+  const DDL_SEEN_PREFIX = 'meridian_ddl_last_seen_v1_';
+  const DT_NUDGE_PREFIX = 'meridian_dt_nudge_dismissed_v1_';
+
+  // 按用户隔离 key（优先 user id，其次 username），换账号登录不会串提示
+  function userStorageSuffix() {
+    const u = state.user || {};
+    return String(u.id ?? u.username ?? 'anon');
+  }
+
+  function readDdlLastSeen() {
+    try {
+      const raw = localStorage.getItem(DDL_SEEN_PREFIX + userStorageSuffix());
+      if (raw === null || raw === '') return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeDdlLastSeen(ms) {
+    try {
+      localStorage.setItem(DDL_SEEN_PREFIX + userStorageSuffix(), String(ms));
+    } catch {
+      /* localStorage 不可用（隐私模式等）时只是本次不提示，不影响使用 */
+    }
+  }
+
+  // 每次数据加载完成时调用。首次访问只写基线、不提示；之后统计「上次查看之后新增」。
+  // 未完成 / 已订阅 / 公共（approved）才计入；created_at 按服务端时区换算成 epoch 后与基线比较。
+  function refreshDdlNewState() {
+    if (!state.user) {
+      state.newDdlTasks = [];
+      return;
+    }
+    const seen = readDdlLastSeen();
+    if (seen === null) {
+      writeDdlLastSeen(Date.now());
+      state.newDdlTasks = [];
+      return;
+    }
+    // 本机时钟曾被调到未来时，按此刻当基线，避免任务永远算“不够新”
+    const cutoff = Math.min(seen, Date.now());
+    state.newDdlTasks = (state.myClassTasks || [])
+      .filter((t) => t.kind === 'class' && t.approval_status === 'approved' && t.status === 'todo' && t.is_subscribed)
+      .filter((t) => {
+        const ts = parseServerStampMs(t.created_at);
+        return Number.isFinite(ts) && ts > cutoff;
+      })
+      .sort((a, b) => parseServerStampMs(b.created_at) - parseServerStampMs(a.created_at));
+  }
+
+  function acknowledgeNewDdl() {
+    if (!state.user) return;
+    // 基线取“现在”和“本次已提示任务里最晚的 created_at”两者较大值：
+    // 就算浏览器时钟比服务器慢几秒，已看过的这几条也不会在下次刷新时冒出来。
+    const stamps = (state.newDdlTasks || [])
+      .map((t) => parseServerStampMs(t.created_at))
+      .filter((n) => Number.isFinite(n));
+    writeDdlLastSeen(Math.max(Date.now(), ...stamps));
+    state.newDdlTasks = [];
+    const ndb = $('#dock-new-ddl-badge');
+    if (ndb) ndb.classList.add('hidden');
+    renderTodoNotices();
+  }
+
+  function dtNudgeDismissed() {
+    try {
+      return localStorage.getItem(DT_NUDGE_PREFIX + userStorageSuffix()) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function dismissDtNudge() {
+    try {
+      localStorage.setItem(DT_NUDGE_PREFIX + userStorageSuffix(), '1');
+    } catch {
+      /* 同 writeDdlLastSeen：存不了就只在本次隐藏 */
+    }
+    renderTodoNotices();
+  }
+
+  function renderTodoNotices() {
+    const host = $('#todo-notices');
+    if (!host) return;
+    if (!state.user) {
+      host.innerHTML = '';
+      return;
+    }
+    const bars = [];
+    const newTasks = state.newDdlTasks || [];
+    if (newTasks.length) {
+      const names = newTasks.slice(0, 3).map((t) => displayTitle(t)).join('、');
+      bars.push(`
+        <div class="notice-bar notice-new-ddl" role="status">
+          <i class="dia solid signal-ink" aria-hidden="true"></i>
+          <p class="notice-txt"><strong>上次来访后新增 ${newTasks.length} 条公共 DDL</strong>：${esc(names)}${newTasks.length > 3 ? ' 等' : ''}</p>
+          <button type="button" class="notice-btn" data-action="ack-new-ddl">知道了</button>
+        </div>`);
+    }
+    // 有新 DDL 提示时先不同时出现钉钉引导；点“知道了”/打开详情后它再出现，避免顶部太吵。
+    const b = state.dtBinding;
+    const dtEligible = state.dingtalkEnabled && b && b.enabled !== false && !b.bound && !dtNudgeDismissed();
+    if (!newTasks.length && dtEligible) {
+      bars.push(`
+        <div class="notice-bar notice-dt" role="note">
+          <i class="dia sq" aria-hidden="true"></i>
+          <p class="notice-txt">想收到钉钉待办提醒？</p>
+          <button type="button" class="notice-link" data-action="open-dt-bind">绑定钉钉 →</button>
+          <button type="button" class="notice-x" data-action="dismiss-dt-nudge" aria-label="关闭钉钉提醒提示" title="关闭">×</button>
+        </div>`);
+    }
+    host.innerHTML = bars.join('');
+  }
+
+  function openSealPopover() {
+    $('#seal-popover')?.classList.remove('hidden');
+    $('#seal-scrim')?.classList.remove('hidden');
+    $('#seal-trigger-btn')?.classList.add('open');
+  }
+
+  function beginDingTalkNameEntry() {
+    const input = $('#pop-dt-input');
+    const submit = $('#pop-dt-submit');
+    if (!input) return;
+    $('#pop-dt-row')?.classList.remove('hidden');
+    $('#pop-dt-action')?.classList.add('hidden');
+    $('#pop-dt-steps')?.classList.remove('hidden');
+    input.placeholder = '你在钉钉里显示的名字';
+    input.value = '';
+    input.dataset.mode = 'name';
+    if (submit) submit.textContent = '发验证码';
+    input.focus();
+  }
+
+  // 提示条上的“绑定钉钉 →”：打开个人弹层；正常进入填名字，已在等验证码/填验证码时直接续上
+  function openDingTalkBindFromNotice() {
+    openSealPopover();
+    $('#pop-dt')?.classList.remove('hidden');
+    const req = state.dtBinding && state.dtBinding.request;
+    const st = req ? req.status : '';
+    if (st === 'code_sent') {
+      const input = $('#pop-dt-input');
+      if (input) input.focus();
+      return;
+    }
+    if (st === 'lookup') return;
+    beginDingTalkNameEntry();
   }
 
   function renderChannelToggleList(ul) {
@@ -786,6 +1004,7 @@
   }
 
   function renderTodoHorizonView() {
+    renderTodoNotices();
     const now = new Date();
     $('#todo-eyebrow').textContent = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · 星期${WEEK_CN[now.getDay()]}`;
 
@@ -1148,7 +1367,7 @@
         <div class="empty-stage">
           <i class="dia lg" style="color:var(--ink-3)"></i>
           <h3>这个视野里还没有任务</h3>
-          <p>换一个筛选条件，或按 N 记下一条新的截止线。</p>
+          <p>换一个筛选条件，或点下方「录入」记下一条新的截止线。</p>
         </div>
       `;
     } else {
@@ -1399,6 +1618,85 @@
 
   let quadPlacedCache = [];
 
+  // 手机端（≤780px）降级为“按四象限分组的列表”；桌面画布与拖拽逻辑保持原样。
+  const QUAD_LIST_GROUPS = [
+    { key: 'now', cn: '立即处理', en: 'DO FIRST', sub: '重要 · 紧急' },
+    { key: 'plan', cn: '规划推进', en: 'SCHEDULE', sub: '重要 · 不紧急' },
+    { key: 'quick', cn: '速战速决', en: 'DO NEXT', sub: '次要 · 紧急' },
+    { key: 'later', cn: '暂且搁置', en: 'LATER', sub: '次要 · 不紧急' },
+  ];
+
+  // 和桌面画布同一套坐标口径：横轴 QUAD_AX 右侧 = 紧急（≤72h，含逾期）；下半区（low）= 次要。
+  // 画布水印：左上“规划推进”、右上“立即处理”、左下“暂且搁置”、右下“速战速决”。
+  function quadGroupKeyOf(t) {
+    const imp = t.effective_priority || 'medium';
+    const urgent = quadXOf(hoursLeft(t.due_at)) >= QUAD_AX;
+    if (imp === 'low') return urgent ? 'quick' : 'later';
+    return urgent ? 'now' : 'plan';
+  }
+
+  function renderQuadListRow(t) {
+    const imp = t.effective_priority || 'medium';
+    const d = parseDue(t.due_at);
+    const validDue = !Number.isNaN(d.getTime());
+    const cd = countdown(t.due_at);
+    const dueTxt = validDue ? `${fmtMD(d)} 周${WEEK_CN[d.getDay()]} ${fmtHM(d)} 截止` : '未设截止时间';
+    const srcTxt = `${t.kind === 'class' ? '班级' : '个人'} · ${t.channel || '未分类'}`;
+    const title = displayTitle(t);
+    return `
+      <article class="quad-row" data-quad-row="${t.kind}:${t.id}">
+        <button type="button" class="quad-row-title" data-action="open-detail" data-kind="${t.kind}" data-id="${t.id}" title="查看详情：${esc(title)}">
+          <i class="dia ${t.kind === 'class' ? 'solid' : 'solid sq'} ${imp === 'low' ? 'prio-low-ink' : ''}" aria-hidden="true"></i>
+          <span>${esc(title)}</span>
+        </button>
+        <div class="quad-row-meta">
+          <span class="quad-row-due ${cd.over ? 'signal-ink' : ''}">${cd.over ? '已逾期 · ' : ''}${esc(dueTxt)}</span>
+          <span class="quad-row-due">${esc(srcTxt)}</span>
+        </div>
+        <div class="seg-mini quad-row-seg" role="group" aria-label="${esc(title)} 的重要度">
+          ${['high', 'medium', 'low']
+            .map(
+              (lv) => `<button type="button" class="seg-mini-btn prio-opt-${lv} ${imp === lv ? 'active' : ''}" data-action="set-prio" data-kind="${t.kind}" data-id="${t.id}" data-val="${lv}" aria-pressed="${imp === lv}" aria-label="将重要度设为${PRIO_CN[lv]}">${PRIO_CN[lv]}</button>`
+            )
+            .join('')}
+        </div>
+      </article>`;
+  }
+
+  function renderQuadrantListView(field, items) {
+    const groups = QUAD_LIST_GROUPS.map((g) => ({
+      ...g,
+      items: items
+        .filter((it) => quadGroupKeyOf(it.t) === g.key)
+        .sort(
+          (a, b) =>
+            (PRIO_RANK[b.t.effective_priority] || 2) - (PRIO_RANK[a.t.effective_priority] || 2) ||
+            parseDue(a.t.due_at) - parseDue(b.t.due_at)
+        ),
+    }));
+    field.innerHTML = `
+      <p class="quad-list-legend">紧急 = 距截止 ≤ 72 小时（含逾期）；重要 = 高 / 中重要度。点标题看详情，点三档按钮改重要度。</p>
+      ${groups
+        .map(
+          (g) => `
+        <section class="quad-group" data-quad-group="${g.key}" aria-label="${g.cn}">
+          <header class="quad-group-hdr">
+            <span class="quad-group-no">${g.en}</span>
+            <h2>${g.cn}</h2>
+            <span class="quad-group-sub">${g.sub}</span>
+            <span class="quad-group-cnt">${g.items.length} 件</span>
+          </header>
+          ${
+            g.items.length
+              ? g.items.map((it) => renderQuadListRow(it.t)).join('')
+              : '<p class="quad-group-empty">这个象限暂时没有待办。</p>'
+          }
+        </section>`
+        )
+        .join('')}
+    `;
+  }
+
   function renderQuadrantView() {
     const field = $('#quad-field');
     if (!field) return;
@@ -1406,13 +1704,22 @@
     subBtn.classList.toggle('active', state.quadSubOnly);
     subBtn.textContent = state.quadSubOnly ? '✓ 仅已订阅' : '全部频道';
 
+    const compact = window.matchMedia('(max-width: 780px)').matches;
+    const rawItems = allMergedMyTasks()
+      .filter((t) => t.status === 'todo' && (!state.quadSubOnly || t.kind === 'personal' || t.is_subscribed))
+      .map((t) => ({ t, imp: t.effective_priority || 'medium' }));
+    quadPlacedCache = [];
+    field.classList.toggle('is-quad-list', compact);
+    if (compact) {
+      renderQuadrantListView(field, rawItems);
+      return;
+    }
+
     const w = field.clientWidth || 1100;
     const h = field.clientHeight || 540;
     const maxLabel = w < 680 ? 140 : 230;
 
-    const items = allMergedMyTasks()
-      .filter((t) => t.status === 'todo' && (!state.quadSubOnly || t.kind === 'personal' || t.is_subscribed))
-      .map((t) => ({ t, x: quadXOf(hoursLeft(t.due_at)) * w, imp: t.effective_priority || 'medium' }));
+    const items = rawItems.map((it) => ({ ...it, x: quadXOf(hoursLeft(it.t.due_at)) * w }));
 
     const placed = [];
     ['high', 'medium', 'low'].forEach((imp) => {
@@ -1568,10 +1875,12 @@
 
   function renderPlazaView() {
     const isAdmin = isStaff();
+    // 普通同学只拿得到自己的待审提议；文案要说“我的”，不能让他们以为全班只有这几条
+    const seesAllPending = isAdmin || managedChannels().size > 0;
     const published = state.allClassTasks.filter((t) => t.approval_status === 'approved');
     const pending = state.allClassTasks.filter((t) => t.approval_status === 'pending');
 
-    $('#plaza-sub-meta').textContent = `${state.className} · ${state.memberCount || '—'} 人 · 公共 DDL ${published.length} 条 · 待审核提议 ${pending.length} 条`;
+    $('#plaza-sub-meta').textContent = `${state.className} · ${state.memberCount || '—'} 人 · 公共 DDL ${published.length} 条 · ${seesAllPending ? `待审核提议 ${pending.length} 条` : `我的提议待审核 ${pending.length} 条`}`;
 
     const subs = new Set(state.user.subscribed_channels || []);
     const countOf = (name) => published.filter((t) => t.channel === name).length;
@@ -1629,7 +1938,7 @@
           <div class="seg-mini">
             <button type="button" class="seg-mini-btn ${t.status === 'todo' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="todo">待办</button>
             <button type="button" class="seg-mini-btn ${t.status === 'done' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="done">完成</button>
-            <button type="button" class="seg-mini-btn ${t.status === 'ignored' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="ignored">忽略</button>
+            <button type="button" class="seg-mini-btn ${t.status === 'ignored' ? 'active' : ''}" data-action="set-status" data-kind="class" data-id="${t.id}" data-val="ignored">不适用</button>
           </div>
         </div>
       `;
@@ -1647,17 +1956,47 @@
     }
     $('#plaza-timetable').innerHTML = ttHtml;
 
-    $('#plaza-pending-lbl').textContent = `${pending.length} 待审核`;
+    // 只有当前用户有权审核（主班委/老师/该科负责人）的提议才可勾选批量处理
+    const approvablePending = pending.filter((t) => canManageChannel(t.channel));
+    const approvableIds = new Set(approvablePending.map((t) => t.id));
+    state.plazaSelectedProposals = new Set([...state.plazaSelectedProposals].filter((id) => approvableIds.has(id)));
+    const selectedCount = state.plazaSelectedProposals.size;
+    const allSelected = approvablePending.length > 0 && selectedCount === approvablePending.length;
+    const batchBar = approvablePending.length
+      ? `<div class="prop-batch-bar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px">
+          <label class="lbl" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="plaza-select-all" ${allSelected ? 'checked' : ''} aria-label="全选待审提议"> 全选
+          </label>
+          <span class="lbl">已选 ${selectedCount} 条</span>
+          <button type="button" class="btn-arch solid sm" data-action="batch-approve-proposals" ${selectedCount ? '' : 'disabled'}>批量通过</button>
+          <button type="button" class="btn-arch quiet sm" data-action="batch-reject-proposals" ${selectedCount ? '' : 'disabled'}>批量驳回</button>
+        </div>`
+      : '';
+
+    $('#plaza-pending-lbl').textContent = seesAllPending ? `${pending.length} 待审核` : `${pending.length} 条我的提议`;
     $('#plaza-proposals-list').innerHTML = pending.length
-      ? pending
+      ? batchBar +
+        pending
           .map((t) => {
             const d = parseDue(t.due_at);
             const mine = t.created_by === state.user.id;
             const canApprove = canManageChannel(t.channel);
+            const checked = state.plazaSelectedProposals.has(t.id);
             return `
               <div class="prop-item">
-                <button type="button" class="prop-item-title" data-action="open-detail" data-kind="class" data-id="${t.id}">${esc(t.title)}</button>
-                <div class="prop-item-meta">${esc(t.channel)} · ${fmtMD(d)} ${fmtHM(d)} · 提议人 ${esc(t.creator_name || '同学')}</div>
+                <div style="display:flex;align-items:flex-start;gap:6px">
+                  ${
+                    canApprove
+                      ? `<input type="checkbox" class="plaza-prop-cb" data-id="${t.id}" ${checked ? 'checked' : ''} aria-label="选择该提议批量处理" style="margin-top:4px;flex-shrink:0">`
+                      : ''
+                  }
+                  <button type="button" class="prop-item-title" data-action="open-detail" data-kind="class" data-id="${t.id}">${esc(t.title)}</button>
+                </div>
+                <div class="prop-item-meta">${esc(t.channel)} · ${fmtMD(d)} ${fmtHM(d)} · ${
+                  (t.tags || []).includes('钉钉收录')
+                    ? '来自钉钉群自动收录'
+                    : `提议人 ${esc(t.creator_name || '同学')}`
+                }</div>
                 <div class="prop-item-actions">
                   ${
                     canApprove
@@ -2315,7 +2654,9 @@
       // Load DingTalk auto-ingestion & AI parser settings
       const dt = await api('/api/admin/dingtalk-settings');
       state.adminDtToken = dt.dingtalk_token || '';
-      state.adminDtAutoApprove = Boolean(dt.dingtalk_auto_approve);
+      // 这个开关现在控制的是「钉钉收录的待办是否直接发布」（worker 的 dingtalk_worker_auto_publish，
+      // 默认开启）；旧字段 dingtalk_auto_approve 作为回退兼容。
+      state.adminDtAutoApprove = Boolean(dt.dingtalk_worker_auto_publish ?? dt.dingtalk_auto_approve);
       const hookUrl = `${window.location.origin}/api/integrations/dingtalk?token=${state.adminDtToken}`;
       $('#admin-dt-webhook-url').value = hookUrl;
       $('#admin-dt-secret').value = dt.dingtalk_secret || '';
@@ -3842,6 +4183,8 @@
   let detailReturnFocus = null;
 
   function openDetailFolio(kind, id) {
+    // 打开任意待办详情即视为“已查看”，把新 DDL 提示的基线推进到此刻；刷新后不再重复提示
+    if ((state.newDdlTasks || []).length) acknowledgeNewDdl();
     if (!state.detailRef) detailReturnFocus = document.activeElement;
     state.detailRef = { kind, id: Number(id) };
     state.confirmDelete = false;
@@ -3903,7 +4246,7 @@
         <div class="folio-head-block">
           <div style="min-width:0;flex:1">
             <h1 class="folio-title ${done ? 'done' : ''}">${esc(t.title)}</h1>
-            <div class="folio-cd-exact">${fmtFullDue(t.due_at)} · ${t.kind === 'class' ? `发布人 ${esc(t.creator_name || '班委')}` : '个人专属'}</div>
+            <div class="folio-cd-exact">${fmtFullDue(t.due_at)} · ${t.kind === 'class' ? ((t.tags || []).includes('钉钉收录') ? '来源：钉钉群自动收录' : `发布人 ${esc(t.creator_name || '班委')}`) : '个人专属'}</div>
           </div>
           <div class="folio-cd-box">
             <div class="num folio-cd-big ${done ? 'success-ink' : cd.over || cd.urgent ? 'signal-ink' : ''}">${done ? '✓' : `${cd.over ? '−' : ''}${cd.num}${cd.unit}`}</div>
@@ -3915,7 +4258,7 @@
           isPending
             ? `
           <div class="folio-priv-card" style="border-color:var(--signal);background:var(--signal-soft)">
-            <span style="font-size:13px">${esc(t.creator_name || '同学')} 提议同步为全班公共 DDL，等待班委审核。</span>
+            <span style="font-size:13px">${(t.tags || []).includes('钉钉收录') ? '由钉钉群自动收录，等待班委审核。' : `${esc(t.creator_name || '同学')} 提议同步为全班公共 DDL，等待班委审核。`}</span>
             ${
               isAdmin
                 ? `<div style="display:flex;gap:8px;flex-shrink:0">
@@ -4741,6 +5084,10 @@
         state.user = res.user;
         state.className = res.class_name || state.className;
         state.channels = res.channels || state.channels;
+        // 密码登录不经过 /api/auth/me，钉钉开关要由登录响应带上；否则 #pop-dt 要刷新后才出现
+        if (res.dingtalk_enabled !== undefined) state.dingtalkEnabled = Boolean(res.dingtalk_enabled);
+        state.dtBinding = null;
+        state.newDdlTasks = [];
         showAppShell();
         setRealm('ddl');
         setDdlLens('todo');
@@ -4770,6 +5117,9 @@
         state.user = res.user;
         state.className = res.class_name || state.className;
         state.channels = res.channels || state.channels;
+        if (res.dingtalk_enabled !== undefined) state.dingtalkEnabled = Boolean(res.dingtalk_enabled);
+        state.dtBinding = null;
+        state.newDdlTasks = [];
         showAppShell();
         setRealm('ddl');
         setDdlLens('todo');
@@ -4799,13 +5149,7 @@
         }
         return;
       }
-      const input = $('#pop-dt-input');
-      $('#pop-dt-row').classList.remove('hidden');
-      $('#pop-dt-action').classList.add('hidden');
-      input.placeholder = '你在钉钉里显示的名字';
-      input.value = '';
-      input.dataset.mode = 'name';
-      input.focus();
+      beginDingTalkNameEntry();
     });
     $('#pop-dt-submit').addEventListener('click', async () => {
       const input = $('#pop-dt-input');
@@ -4846,8 +5190,15 @@
         toast('引导完成，祝你高效掌控每一个节点！');
       }
     });
+    let quadCompactMode = window.matchMedia('(max-width: 780px)').matches;
     window.addEventListener('resize', () => {
       if (state.tourActive) renderTourStep();
+      // 跨过 780px 断点时在「象限画布」与「四象限列表」之间切换
+      const compact = window.matchMedia('(max-width: 780px)').matches;
+      if (compact !== quadCompactMode) {
+        quadCompactMode = compact;
+        if (state.user && state.realm === 'ddl' && state.ddlLens === 'quad') renderQuadrantView();
+      }
     });
 
     // DingTalk Smart Ingestion Modal Events
@@ -5038,6 +5389,8 @@
       closeSeal();
       await api('/api/auth/logout', { method: 'POST' });
       state.user = null;
+      state.dtBinding = null;
+      state.newDdlTasks = [];
       closeDetailFolio();
       showAuthGate();
       toast('已安全退出当前账号');
@@ -5878,6 +6231,26 @@
         return;
       }
 
+      // 公共广场「提议队列」：勾选 / 全选（批量通过、批量驳回在下面的 data-action 分支里）
+      const propCb = e.target.closest('.plaza-prop-cb');
+      if (propCb) {
+        const id = Number(propCb.dataset.id);
+        if (propCb.checked) state.plazaSelectedProposals.add(id);
+        else state.plazaSelectedProposals.delete(id);
+        renderPlazaView();
+        return;
+      }
+      const selectAllCb = e.target.closest('#plaza-select-all');
+      if (selectAllCb) {
+        const ids = state.allClassTasks
+          .filter((t) => t.approval_status === 'pending' && canManageChannel(t.channel))
+          .map((t) => t.id);
+        if (selectAllCb.checked) ids.forEach((id) => state.plazaSelectedProposals.add(id));
+        else ids.forEach((id) => state.plazaSelectedProposals.delete(id));
+        renderPlazaView();
+        return;
+      }
+
       const actEl = e.target.closest('[data-action]');
       if (!actEl) return;
       const act = actEl.dataset.action;
@@ -5886,6 +6259,15 @@
         if (e.target.closest('[data-stop-card]') && actEl.classList.contains('teacher-class-card')) return;
         e.stopPropagation();
         openDetailFolio(actEl.dataset.kind, actEl.dataset.id);
+      } else if (act === 'ack-new-ddl') {
+        e.stopPropagation();
+        acknowledgeNewDdl();
+      } else if (act === 'open-dt-bind') {
+        e.stopPropagation();
+        openDingTalkBindFromNotice();
+      } else if (act === 'dismiss-dt-nudge') {
+        e.stopPropagation();
+        dismissDtNudge();
       } else if (act === 'teacher-toggle-roster') {
         e.stopPropagation();
         const tid = Number(actEl.dataset.id);
@@ -5972,6 +6354,36 @@
         e.stopPropagation();
         await api(`/api/class-tasks/${actEl.dataset.id}`, { method: 'PATCH', body: { approval_status: 'approved' } });
         toast('提议已通过并同步全班');
+        await refreshAllData();
+      } else if (act === 'batch-approve-proposals' || act === 'batch-reject-proposals') {
+        e.stopPropagation();
+        const approve = act === 'batch-approve-proposals';
+        const ids = state.allClassTasks
+          .filter((t) => t.approval_status === 'pending' && canManageChannel(t.channel) && state.plazaSelectedProposals.has(t.id))
+          .map((t) => t.id);
+        if (!ids.length) {
+          toast('请先勾选要处理的待审提议', true);
+          return;
+        }
+        if (!approve && !window.confirm(`确定驳回并删除选中的 ${ids.length} 条提议吗？`)) return;
+        const failed = [];
+        for (const id of ids) {
+          try {
+            await api(
+              `/api/class-tasks/${id}`,
+              approve ? { method: 'PATCH', body: { approval_status: 'approved' } } : { method: 'DELETE' }
+            );
+          } catch (err) {
+            failed.push(id);
+          }
+        }
+        state.plazaSelectedProposals = new Set(failed);
+        const okCount = ids.length - failed.length;
+        toast(
+          failed.length
+            ? `${approve ? '已通过' : '已驳回'} ${okCount} 条，${failed.length} 条失败（已保留勾选，可重试）`
+            : `${approve ? '已通过' : '已驳回'} ${okCount} 条提议`
+        );
         await refreshAllData();
       } else if (act === 'delete-class') {
         e.stopPropagation();

@@ -313,6 +313,9 @@ def init_db(seed_demo: bool = False) -> None:
         # Safe idempotent migrations for existing databases
         _ensure_column(conn, "class_tasks", "tags", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "class_tasks", "start_at", "TEXT DEFAULT NULL")
+        # 钉钉 worker 每批抽取的可观测信息：来源群 + JSON 明细（消息数/屏蔽数/每条的理由）
+        _ensure_column(conn, "dingtalk_logs", "group_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "dingtalk_logs", "detail", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "personal_tasks", "tags", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "personal_tasks", "is_private", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "personal_tasks", "start_at", "TEXT DEFAULT NULL")
@@ -333,6 +336,8 @@ def init_db(seed_demo: bool = False) -> None:
             "dingtalk_token": secrets.token_hex(12),
             "dingtalk_secret": "",
             "dingtalk_auto_approve": "0",  # 默认先进班委审核队列，班委可以在班委中枢里打开自动发布
+            # 钉钉 worker（读群 + AI 提取）收录的待办默认直接发布；改成 "0" 回退为先审后发
+            "dingtalk_worker_auto_publish": "1",
             "archive_auto_approve": "1",   # 全班同学投稿默认直接公开，班委觉得不合适可删除或置顶
             "ai_api_base": "",
             "ai_api_key": "",
@@ -921,6 +926,16 @@ def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, value),
     )
+
+
+def worker_auto_publish_enabled(conn: sqlite3.Connection) -> bool:
+    """钉钉 worker 收录的待办是否直接发布。
+
+    新设置 dingtalk_worker_auto_publish 默认开启（"1"）；显式设成 0/false/no/off/manual/pending
+    则回退为 pending（进班委审核队列）。学生手动提议的审核流程不受这个开关影响。
+    """
+    value = str(get_setting(conn, "dingtalk_worker_auto_publish", "1") or "1").strip().lower()
+    return value not in {"0", "false", "no", "off", "manual", "pending"}
 
 
 def get_channels(conn: sqlite3.Connection) -> list[dict]:

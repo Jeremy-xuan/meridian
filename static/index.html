@@ -206,9 +206,14 @@
             <div id="pop-dt" class="hidden">
               <div class="lbl pop-sec-lbl">钉钉提醒</div>
               <p id="pop-dt-status" class="pop-dt-status"></p>
+              <ol id="pop-dt-steps" class="pop-dt-steps">
+                <li>填你在钉钉里显示的<b>完整名字</b></li>
+                <li>站长的钉钉账号会私信你 <b>6 位验证码</b>（10 分钟内有效，消息开头标【自动消息】）</li>
+                <li>回到这里填验证码，完成绑定</li>
+              </ol>
               <div id="pop-dt-row" class="pop-actions hidden">
-                <input type="text" id="pop-dt-input" class="field flex-1" autocomplete="off" maxlength="24" />
-                <button type="button" id="pop-dt-submit" class="btn-arch quiet">确定</button>
+                <input type="text" id="pop-dt-input" class="field flex-1" autocomplete="off" maxlength="24" placeholder="你在钉钉里显示的名字" />
+                <button type="button" id="pop-dt-submit" class="btn-arch quiet">发验证码</button>
               </div>
               <div class="pop-actions"><button type="button" id="pop-dt-action" class="btn-arch quiet flex-1">绑定钉钉</button></div>
             </div>
@@ -259,6 +264,9 @@
                 <span><strong id="stat-done">0</strong> <em id="stat-done-lbl" style="font-style:normal">件已完成</em></span>
               </div>
             </header>
+
+            <!-- 站内轻提示：上次来访后新增的公共 DDL / 钉钉提醒绑定入口（由 JS 按条件渲染） -->
+            <div id="todo-notices" class="todo-notices"></div>
 
             <!-- Gravitational Time Horizon Needle Ruler -->
             <div class="horizon-band">
@@ -409,6 +417,7 @@
               <span class="vh-rule"></span>
               <h1>十字象限</h1>
               <span class="quad-hint-txt">上下拖动任意坐标点，即可改写个人重要度</span>
+              <span class="quad-hint-touch">按四象限分组 · 点按三档按钮改写重要度</span>
             </div>
             <div class="quad-top-right">
               <button type="button" id="quad-sub-btn" class="sub-chip active">✓ 仅已订阅</button>
@@ -585,10 +594,10 @@
 
                   <div class="comp-privacy-row" style="border-color:var(--line-2);background:var(--paper)">
                     <div class="comp-privacy-copy">
-                      <strong>全员（老师 + 同学）钉钉发言自动直发</strong>
-                      <small>开启后，任何同学或老师在群里发出的有效 DDL/区间都会免审直接同步全班（闲聊与重复任务自动过滤）。</small>
+                      <strong>钉钉收录的待办自动发布（免审核）</strong>
+                      <small>开启后，钉钉群自动收录识别出的明确待办会直接同步全班，不再进入待审队列；关闭则先进待审队列由班委批量处理（拿不准的事不会被提取）。</small>
                     </div>
-                    <button type="button" id="admin-dt-auto-toggle" class="rect-toggle on" role="switch" aria-checked="true" aria-label="全员直发开关"><span></span></button>
+                    <button type="button" id="admin-dt-auto-toggle" class="rect-toggle on" role="switch" aria-checked="true" aria-label="钉钉收录自动发布开关"><span></span></button>
                   </div>
 
                   <label class="field-block">
@@ -791,6 +800,7 @@
       <button type="button" class="vd-btn active" data-ddl-lens="todo" title="刻线待办 · 快捷键 1">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M2.5 5h15M2.5 10h15M2.5 15h10"/></svg>
         <span class="vd-no">01</span><span id="dock-ddl-todo-lbl">刻线待办</span>
+        <span id="dock-new-ddl-badge" class="vd-badge hidden">0</span>
       </button>
       <button type="button" class="vd-btn" data-ddl-lens="quad" title="十字象限 · 快捷键 2">
         <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square"><path d="M10 2v16M2 10h16"/><rect x="13" y="4" width="3" height="3" fill="currentColor" stroke="none"/></svg>

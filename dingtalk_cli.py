@@ -46,6 +46,36 @@ def _pick(obj, *keys, default=None):
     return default
 
 
+def _sender_name(m: dict) -> str:
+    """取发送人显示名。
+
+    实测 dws 的 +chat-messages 里 sender 是字符串（如 "过俊杰"），但不同版本/消息类型
+    也可能返回对象（{"name": "..."}）。之前直接 str(sender) 会把 dict 变成
+    "{'name': '过俊杰'}" 这种字符串，按发送人名字的白名单就永远对不上——这里统一处理。
+    取不到名字时保留旧默认值"钉钉群成员"；白名单群会因此不放行（宁可漏收）。
+    """
+    for k in ("senderName", "senderNick"):
+        v = m.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    sender = m.get("sender")
+    if isinstance(sender, str) and sender.strip():
+        return sender.strip()
+    if isinstance(sender, dict):
+        for k in ("name", "senderName", "senderNick", "nick", "nickname", "title", "userName"):
+            v = _pick(sender, k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        # 少数返回把名字再包一层
+        for k in ("user", "profile", "meta"):
+            sub = sender.get(k)
+            if isinstance(sub, dict):
+                v = _pick(sub, "name", "senderName", "senderNick", "nick", "nickname")
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+    return "钉钉群成员"
+
+
 def _find_list(obj):
     """在返回体里找到第一个"对象列表"（消息列表、人员列表都用它）。"""
     if isinstance(obj, list):
@@ -131,7 +161,7 @@ class Dws:
             out.append(Message(
                 msg_id=str(_pick(m, "openMessageId", "messageId", "msgId", "id", default="")),
                 sender_id=str(_pick(m, "senderId", "senderUserId", "userId", default="")),
-                sender_name=str(_pick(m, "senderName", "senderNick", "sender", default="钉钉群成员")),
+                sender_name=_sender_name(m),
                 text=str(text or ""),
                 created_ms=_ms(_pick(m, "createTime", "createAt", "sendTime", "timestamp", default=0)),
             ))

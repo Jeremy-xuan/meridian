@@ -44,8 +44,10 @@ class LocalModeTest(unittest.TestCase):
 
     def test_demo_login_and_same_origin_write(self):
         origin = {"Origin": f"http://127.0.0.1:{self.port}"}
-        status, set_cookie, _ = self.request("POST", "/api/auth/login", {"username": "admin", "password": "admin123"}, origin)
+        status, set_cookie, raw = self.request("POST", "/api/auth/login", {"username": "admin", "password": "admin123"}, origin)
         self.assertEqual(status, 200)
+        # 密码登录不经过 /api/auth/me：响应带上钉钉开关，前端登录后无需刷新即可显示绑定入口
+        self.assertIn("dingtalk_enabled", json.loads(raw))
         cookie = set_cookie.split(";")[0]
         self.assertTrue(cookie.startswith("champion_ddl_session="))  # 本地 http 不用 __Host- 前缀
         self.assertIn(self.request("POST", "/api/personal-tasks", {"title": "本地任务", "due_at": "2026-12-20T23:59"}, {**origin, "Cookie": cookie})[0], (200, 201))
