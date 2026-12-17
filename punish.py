@@ -1,14 +1,23 @@
-"""惩罚提醒（钉钉 worker 的一个步骤）：盯一个群，有人被 @ 并写明了惩罚数量，就记一笔，
-到设定的时间私信提醒本人；本人在那条消息下面回任意表情，就算做完了。
+"""惩罚提醒（钉钉 worker 的一个步骤）。规则（Jeremy 12-17 定）：
 
-- 哪个群：DINGTALK_PUNISH_GROUP（openConversationId）；不设就整个功能关闭。
-- 谁记的才算：DINGTALK_PUNISH_ISSUERS（逗号分隔的发送人名字）；不设就群里谁发的都算。
-- 几点提醒：DINGTALK_PUNISH_REMIND_AT（北京时间 HH:MM，默认 21:00）。在这个时间之前记的当天提醒，之后记的第二天提醒。
-- 真的发私信：DINGTALK_PUNISH_SEND=1。默认 0 = 演练：照常识别、记录、判断完成，但只写日志，不发私信。
-- 没做完怎么办（再提醒、上报）还没定，现在只提醒一次。
+1. 盯一个群（世界名校组），只看名单上的委员发的消息；有人被 @ 并写明了惩罚数量，就记一笔。
+2. 每天早上（泰国时间 08:30）私信提醒还没做完的同学，同时私信站长一份日报：哪些委员没有公布惩罚、识别到了哪些惩罚。
+3. 同学做完后在那条惩罚消息下面回「加一」表情，就算完成（别的表情不算）。
+4. 到 11:00（泰国时间）还没回「加一」的，在群里回复那条原消息并 @ 本人。
 
-识别交给模型：给它群成员名单和消息，让它说"哪条消息、给哪位成员、记了什么惩罚"。
-是否完成只看表情回复里有没有本人（按群里显示的名字比对，这是身份核对，不是语义判断）。
+配置（.env.worker）：
+- DINGTALK_PUNISH_GROUP：群的 openConversationId；不设整个功能关闭。
+- DINGTALK_PUNISH_ISSUERS：委员名单（群里显示的名字，逗号分隔）；不设就谁发的都算，但只看带 @ 的消息、日报里不列"谁没公布"。
+- DINGTALK_PUNISH_UTC_OFFSET：下面两个时间按哪个时区算，泰国是 7（默认 8 = 北京）。
+- DINGTALK_PUNISH_REMIND_AT（默认 08:30）、DINGTALK_PUNISH_ESCALATE_AT（默认 11:00）。
+- DINGTALK_PUNISH_DONE_EMOJI：算"做完了"的表情，默认「加一」。
+- DINGTALK_PUNISH_REPORT_TO：日报发给谁（群里显示的名字）。
+- DINGTALK_PUNISH_SEND=1 才真的给同学发私信和群消息；默认 0 = 演练，照常识别、记录、判断完成，只写日志。
+  日报只发给站长，演练模式下也照发（标明是演练），用来核对识别得对不对。
+
+识别交给模型：给它群成员名单、委员的消息和最近已经记过的惩罚，让它说"哪些消息是在公布惩罚/检查结果、给哪位成员记了什么"。
+是否完成只看表情回复里有没有本人（按群里显示的名字核对，这是身份核对，不是语义判断）。
+所有时间在库里都存北京时间（和 MERIDIAN 其他部分一致），只在算"几点提醒"时换成泰国时间。
 """
 from __future__ import annotations
 
@@ -23,10 +32,14 @@ from group_extractor import _parse_array, call_model
 CN = timezone(timedelta(hours=8))
 GROUP = os.environ.get("DINGTALK_PUNISH_GROUP", "").strip()
 ISSUERS = {x.strip() for x in os.environ.get("DINGTALK_PUNISH_ISSUERS", "").split(",") if x.strip()}
-REMIND_AT = os.environ.get("DINGTALK_PUNISH_REMIND_AT", "21:00").strip()
+UTC_OFFSET = int(os.environ.get("DINGTALK_PUNISH_UTC_OFFSET", "8"))
+REMIND_AT = os.environ.get("DINGTALK_PUNISH_REMIND_AT", "08:30").strip()
+ESCALATE_AT = os.environ.get("DINGTALK_PUNISH_ESCALATE_AT", "11:00").strip()
+DONE_EMOJI = os.environ.get("DINGTALK_PUNISH_DONE_EMOJI", "加一").strip()
+REPORT_TO = os.environ.get("DINGTALK_PUNISH_REPORT_TO", "").strip()
 SEND = os.environ.get("DINGTALK_PUNISH_SEND", "0").strip() == "1"
 FIRST_READ_HOURS = 24
-TRACK_DAYS = 7  # 超过 7 天还没回表情的，不再去查（处理办法待定）
+TRACK_DAYS = 7  # 超过 7 天的不再查表情、不再提醒
 
 PROMPT = """你在帮一个班级整理群里给**具体某个人**记的「惩罚」（比如"@某人 60个波比""跑步3公里"）。
 
@@ -36,7 +49,9 @@ PROMPT = """你在帮一个班级整理群里给**具体某个人**记的「惩�
 群消息（编号、时间、发送人、正文；"引用："后面是这条消息回复的原消息）：
 {transcript}
 
-找出**明确给某位成员记了惩罚、并写明了内容和数量**的地方，每人每项输出一条：
+一、哪些消息是在**公布惩罚或检查结果**（比如考勤、卫生检查的结果；"今天卫生全部合格、没有惩罚"也算公布），把编号放进 announcements。闲聊、通知、规则说明不算。
+
+二、找出**明确给某位成员记了惩罚、并写明了内容和数量**的地方，每人每项输出一条，放进 punishments：
 - 被罚的人在这条消息里被 @ 到；如果这条是回复（有"引用："），被罚的人也可以是在引用的原消息里被 @ 到、这条是对他的追加；
 - 写明了惩罚内容和数量，比如"60个波比""100 波比""跑步3公里"；
 - 只是被 @ 来通知、监督、记录的人（常见的是消息结尾单独 @ 一个人），不算；
@@ -52,12 +67,14 @@ PROMPT = """你在帮一个班级整理群里给**具体某个人**记的「惩�
 下面是最近 24 小时里已经记过的惩罚（记录时间、成员、内容）。新消息只是在重申或汇总其中同一天的同一件事的，不要再输出：
 {existing}
 
-只输出一个 JSON 数组，没有就输出 []，不要输出其他文字。每个元素：
-{{"message": 消息编号, "member": 成员编号, "amount": "惩罚内容和数量，如 60个波比", "reason": "一句话原因，如 非厨房未打扫"}}
+只输出一个 JSON 对象，不要输出其他文字：
+{{"announcements": [消息编号, ...], "punishments": [{{"message": 消息编号, "member": 成员编号, "amount": "惩罚内容和数量，如 60个波比", "reason": "一句话原因，如 非厨房未打扫"}}]}}
 """
 
 
-def ensure_table(conn) -> None:
+# ---------- 表 ----------
+
+def ensure_tables(conn) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS punishments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,8 +94,21 @@ def ensure_table(conn) -> None:
             created_at TEXT NOT NULL,
             UNIQUE (msg_id, member_open_id, amount)
         )""")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(punishments)")}
+    for col in ("escalate_at", "escalated_at"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE punishments ADD COLUMN {col} TEXT")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS punish_announcements (
+            msg_id TEXT PRIMARY KEY,
+            group_id TEXT NOT NULL,
+            issuer TEXT NOT NULL,
+            issued_at TEXT NOT NULL
+        )""")
     conn.commit()
 
+
+# ---------- 时间：库里存北京时间，按 UTC_OFFSET 换算"当地几点" ----------
 
 def _now() -> datetime:
     return datetime.now(CN).replace(tzinfo=None)
@@ -88,12 +118,37 @@ def _stamp(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def _shift() -> timedelta:
+    return timedelta(hours=8 - UTC_OFFSET)  # 北京时间 - 当地时间
+
+
+def _at(local_day: datetime, hhmm: str) -> datetime:
+    """当地某天的 HH:MM，换成北京时间。"""
+    h, m = (int(x) for x in hhmm.split(":"))
+    return local_day.replace(hour=h, minute=m, second=0, microsecond=0) + _shift()
+
+
 def remind_time(issued: datetime) -> datetime:
-    """设定时间之前记的当天提醒，之后记的第二天提醒。"""
-    h, m = (int(x) for x in REMIND_AT.split(":"))
-    at = issued.replace(hour=h, minute=m, second=0, microsecond=0)
+    """当地 REMIND_AT 之前记的当天提醒，之后记的第二天提醒（参数和返回都是北京时间）。"""
+    at = _at(issued - _shift(), REMIND_AT)
     return at if issued < at else at + timedelta(days=1)
 
+
+def escalate_time(remind: datetime) -> datetime:
+    """提醒当天的 ESCALATE_AT（当地）；如果设得比提醒还早，就顺延一天。"""
+    at = _at(remind - _shift(), ESCALATE_AT)
+    return at if at > remind else at + timedelta(days=1)
+
+
+def report_window(now: datetime) -> tuple[datetime, datetime] | None:
+    """今天（当地）的日报时间到了就返回统计区间（上一个日报时间 → 这一个），否则 None。"""
+    today_at = _at(now - _shift(), REMIND_AT)
+    if now < today_at:
+        return None
+    return today_at - timedelta(days=1), today_at
+
+
+# ---------- 消息字段 ----------
 
 def member_names(u: dict) -> list[str]:
     names = [u.get(k) for k in ("memberGroupNick", "nick", "memberNick", "name")]
@@ -114,14 +169,23 @@ def _sender(m: dict) -> str:
     return str(s or "").strip()
 
 
-def reacted_names(m: dict) -> set[str]:
+def _msg_id(m: dict) -> str:
+    return str(m.get("messageId") or m.get("openMessageId") or "")
+
+
+def done_names(m: dict) -> set[str]:
+    """在这条消息下回了「加一」（DONE_EMOJI）的人。"""
     out = set()
     for d in ((m.get("reactions") or {}).get("details") or []):
+        if str(d.get("emoji") or "").strip() != DONE_EMOJI:
+            continue
         for name in d.get("replyUsers") or []:
             if isinstance(name, str):
                 out.add(name.strip())
     return out
 
+
+# ---------- 识别 ----------
 
 def build_prompt(messages: list[dict], members: list[dict], existing: list | None = None) -> str:
     roster = []
@@ -142,18 +206,42 @@ def build_prompt(messages: list[dict], members: list[dict], existing: list | Non
     return PROMPT.format(roster="\n".join(roster), transcript="\n".join(lines), existing="\n".join(done) or "（没有）")
 
 
-def extract(messages: list[dict], members: list[dict], existing: list | None = None) -> list[dict]:
-    """返回 [{message, member, amount, reason}]（编号已换成消息和成员对象）。解析不了就让模型重来一次，仍不行抛错。"""
+def _parse_object(raw: str) -> dict:
+    s = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", (raw or "").strip())
+    try:
+        obj = json.loads(s)
+    except json.JSONDecodeError:
+        a, b = s.find("{"), s.rfind("}")
+        if a < 0 or b <= a:
+            return {"announcements": [], "punishments": _parse_array(raw)}  # 模型只给了数组，也接受
+        obj = json.loads(s[a:b + 1])
+    if isinstance(obj, list):
+        return {"announcements": [], "punishments": obj}
+    if not isinstance(obj, dict):
+        raise ValueError("不是 JSON 对象")
+    return obj
+
+
+def extract(messages: list[dict], members: list[dict], existing: list | None = None) -> tuple[list[dict], list[dict]]:
+    """返回 (公布惩罚的消息, [{message, member, amount, reason}])。解析不了就让模型重来一次，仍不行抛错。"""
     prompt, err = build_prompt(messages, members, existing), ""
     for _ in range(2):
-        raw = call_model(prompt + (f"\n\n上一次的输出有问题（{err}）。请重新输出，只输出一个 JSON 数组。" if err else ""))
+        raw = call_model(prompt + (f"\n\n上一次的输出有问题（{err}）。请重新输出，只输出一个 JSON 对象。" if err else ""))
         try:
-            items = _parse_array(raw)
+            obj = _parse_object(raw)
         except Exception as e:
-            err = f"不是合法的 JSON 数组：{e}"
+            err = f"不是合法的 JSON：{e}"
             continue
+        announced = []
+        for x in obj.get("announcements") or []:
+            try:
+                i = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 0 < i <= len(messages):
+                announced.append(messages[i - 1])
         out = []
-        for it in items:
+        for it in obj.get("punishments") or []:
             try:
                 mi, ui = int(it.get("message")), int(it.get("member"))
             except (TypeError, ValueError, AttributeError):
@@ -162,24 +250,86 @@ def extract(messages: list[dict], members: list[dict], existing: list | None = N
             if 0 < mi <= len(messages) and 0 < ui <= len(members) and amount:
                 out.append({"message": messages[mi - 1], "member": members[ui - 1],
                             "amount": amount[:60], "reason": str(it.get("reason") or "").strip()[:120]})
-        return out
+        return announced, out
     raise RuntimeError(f"模型输出不合格（已重试一次）：{err}")
 
+
+# ---------- 发出去的文字 ----------
 
 def reminder_text(row) -> str:
     when = row["issued_at"][5:16].replace("T", " ")
     reason = f"（{row['reason']}）" if row["reason"] else ""
-    return (f"【自动提醒】{row['issuer'] or '班委'} 在 {when} 的群消息里给你记了：{row['amount']}{reason}。\n"
+    return (f"【自动提醒】{row['issuer'] or '委员'} 在 {when} 的群消息里给你记了：{row['amount']}{reason}。\n"
             f"原消息：「{row['msg_text'][:120]}」\n"
-            f"做完后请在群里那条消息下面回一个表情，系统看到表情就记为完成。")
+            f"做完后请在群里那条消息下面回「{DONE_EMOJI}」表情；{ESCALATE_AT} 前没回的，会在群里 @ 你。")
+
+
+def escalation_text(rows) -> str:
+    items = "；".join(f"<@{r['member_open_id']}> {r['amount']}" for r in rows)
+    return f"【自动提醒】这条消息里的惩罚还没有回「{DONE_EMOJI}」确认完成：{items}。做完请在原消息下回「{DONE_EMOJI}」。"
+
+
+def report_text(conn, start: datetime, end: datetime) -> str:
+    fmt = lambda d: (d - _shift()).strftime("%m-%d %H:%M")
+    lines = [f"【惩罚日报】{fmt(start)} – {fmt(end)}（当地时间）"]
+    if ISSUERS:
+        posted = {r["issuer"] for r in conn.execute(
+            "SELECT issuer FROM punish_announcements WHERE group_id = ? AND issued_at >= ? AND issued_at < ?",
+            (GROUP, _stamp(start), _stamp(end)))}
+        missing = sorted(ISSUERS - posted)
+        lines.append("没有公布惩罚的委员：" + ("、".join(missing) if missing else "无（都公布了）"))
+    new = conn.execute("SELECT * FROM punishments WHERE group_id = ? AND issued_at >= ? AND issued_at < ? ORDER BY issued_at",
+                       (GROUP, _stamp(start), _stamp(end))).fetchall()
+    lines.append(f"识别到的惩罚 {len(new)} 条（今早已私信提醒，原消息附在提醒里，认错了请告诉站长）：" if new else "识别到的惩罚：无")
+    lines += [f"- {r['member_name']} {r['amount']}（{r['reason']}）· {r['issuer']} {fmt(datetime.fromisoformat(r['issued_at']))}"
+              for r in new]
+    undone = conn.execute(
+        "SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND escalated_at IS NOT NULL AND issued_at > ?",
+        (GROUP, _stamp(end - timedelta(days=TRACK_DAYS)))).fetchall()
+    if undone:
+        lines.append(f"之前被 @ 过、至今没回「{DONE_EMOJI}」的：" + "、".join(f"{r['member_name']} {r['amount']}" for r in undone))
+    return "\n".join(lines)
+
+
+# ---------- 一轮 ----------
+
+def due(conn) -> bool:
+    """有没有到点要做的事（提醒、群里 @、日报）。worker 每 15 秒查一次，到点就跑一轮，保证准时。"""
+    if not GROUP:
+        return False
+    ensure_tables(conn)
+    now = _stamp(_now())
+    if conn.execute(
+            "SELECT 1 FROM punishments WHERE group_id = ? AND done_at IS NULL AND "
+            "((reminded_at IS NULL AND remind_at <= ?) OR (escalated_at IS NULL AND escalate_at <= ?)) LIMIT 1",
+            (GROUP, now, now)).fetchone():
+        return True
+    if not REPORT_TO:
+        return False
+    win = report_window(_now())
+    last = conn.execute("SELECT value FROM settings WHERE key = ?", (f"pn_report:{GROUP}",)).fetchone()
+    return bool(win and last and last[0] < _stamp(win[1]))
+
+
+def _say(label: str, send, text: str) -> bool:
+    """真发或演练。发失败返回 False（下一轮重试）。"""
+    if not SEND:
+        print(f"[punish] 演练（没有真的发）{label}：{text}", flush=True)
+        return True
+    try:
+        send()
+        return True
+    except DwsError as e:
+        print(f"[punish] {label} 失败，下一轮重试：{e}", flush=True)
+        return False
 
 
 def run(dws: Dws, conn, get_setting, set_setting) -> dict:
-    """一轮：读新消息记惩罚 → 按表情回复标完成 → 到点的发提醒。返回统计。"""
-    stats = {"new": 0, "done": 0, "reminded": 0, "send": SEND}
+    """一轮：读新消息记惩罚 → 按「加一」标完成 → 到点私信提醒 → 到点群里 @ → 日报。返回统计。"""
+    stats = {"new": 0, "done": 0, "reminded": 0, "escalated": 0, "report": False, "send": SEND}
     if not GROUP:
         return stats
-    ensure_table(conn)
+    ensure_tables(conn)
     now = _now()
     key = f"pn_cursor:{GROUP}"
     cursor = get_setting(conn, key, "")
@@ -188,56 +338,96 @@ def run(dws: Dws, conn, get_setting, set_setting) -> dict:
         "SELECT MIN(issued_at) FROM punishments WHERE group_id = ? AND done_at IS NULL AND issued_at > ?",
         (GROUP, _stamp(now - timedelta(days=TRACK_DAYS)))).fetchone()[0]
     start_ms = min(cursor_ms, _ms(oldest_open.replace("T", " ")) if oldest_open else cursor_ms) - 60_000
-    start_iso = datetime.fromtimestamp(start_ms / 1000, CN).isoformat()
-    messages = sorted(dws.read_group_raw(GROUP, start_iso), key=lambda m: _ms(m.get("createTime")))
+    messages = sorted(dws.read_group_raw(GROUP, datetime.fromtimestamp(start_ms / 1000, CN).isoformat()),
+                      key=lambda m: _ms(m.get("createTime")))
+    members = None
 
-    # 1. 新消息里找惩罚：只有带 @ 的消息才可能给某人记惩罚，其余不送模型
+    # 1. 新消息：有名单就看名单上委员的全部消息（才能知道谁公布了），没名单只看带 @ 的
     fresh = [m for m in messages if _ms(m.get("createTime")) > cursor_ms]
-    candidates = [m for m in fresh if "@" in _text(m) and (not ISSUERS or _sender(m) in ISSUERS)]
+    candidates = [m for m in fresh if _sender(m) in ISSUERS] if ISSUERS else [m for m in fresh if "@" in _text(m)]
+    announced, items, failed = [], [], False
     if candidates:
         members = dws.group_members(GROUP)
         recent = conn.execute("SELECT issued_at, member_name, amount, reason FROM punishments WHERE group_id = ? AND issued_at > ? "
                               "ORDER BY issued_at", (GROUP, _stamp(now - timedelta(hours=24)))).fetchall()
-        for it in extract(candidates, members, recent):
+        try:
+            announced, items = extract(candidates, members, recent)
+        except Exception as e:  # 识别失败只跳过这一步（游标不动、下一轮重来），不耽误后面准点的提醒和日报
+            failed = True
+            stats["error"] = f"识别失败，下一轮重试：{str(e)[:150]}"
+            print(f"[punish] {stats['error']}", flush=True)
+        for m in announced:
+            conn.execute("INSERT OR IGNORE INTO punish_announcements (msg_id, group_id, issuer, issued_at) VALUES (?, ?, ?, ?)",
+                         (_msg_id(m), GROUP, _sender(m), _stamp(datetime.fromtimestamp(_ms(m.get("createTime")) / 1000, CN).replace(tzinfo=None))))
+        for it in items:
             m, u = it["message"], it["member"]
             issued = datetime.fromtimestamp(_ms(m.get("createTime")) / 1000, CN).replace(tzinfo=None)
             names = member_names(u)
+            remind = remind_time(issued)
             cur = conn.execute(
                 "INSERT OR IGNORE INTO punishments (group_id, msg_id, msg_text, issuer, issued_at, member_open_id, member_name, "
-                "member_names, amount, reason, remind_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (GROUP, str(m.get("messageId") or m.get("openMessageId") or ""), _text(m)[:1000], _sender(m), _stamp(issued),
-                 u["openDingtalkId"], names[0] if names else "?", json.dumps(names, ensure_ascii=False),
-                 it["amount"], it["reason"], _stamp(remind_time(issued)), _stamp(now)))
+                "member_names, amount, reason, remind_at, escalate_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (GROUP, _msg_id(m), _text(m)[:1000], _sender(m), _stamp(issued), u["openDingtalkId"], names[0] if names else "?",
+                 json.dumps(names, ensure_ascii=False), it["amount"], it["reason"], _stamp(remind), _stamp(escalate_time(remind)), _stamp(now)))
             stats["new"] += cur.rowcount
-    if fresh:
+    if fresh and not failed:
         set_setting(conn, key, _stamp(datetime.fromtimestamp(max(_ms(m.get("createTime")) for m in fresh) / 1000, CN)))
     conn.commit()
 
-    # 2. 表情回复里有本人 → 做完了
-    by_id = {str(m.get("messageId") or m.get("openMessageId") or ""): m for m in messages}
+    # 2. 本人在原消息下回了「加一」→ 做完了
+    by_id = {_msg_id(m): m for m in messages}
     for row in conn.execute("SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL", (GROUP,)).fetchall():
         m = by_id.get(row["msg_id"])
-        if m and reacted_names(m) & set(json.loads(row["member_names"])):
+        if m and done_names(m) & set(json.loads(row["member_names"])):
             conn.execute("UPDATE punishments SET done_at = ? WHERE id = ?", (_stamp(now), row["id"]))
             stats["done"] += 1
     conn.commit()
+    recent_cut = _stamp(now - timedelta(days=TRACK_DAYS))
 
-    # 3. 到点还没做完的，提醒一次（演练模式只写日志）
-    due = conn.execute(
-        "SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND reminded_at IS NULL AND remind_at <= ? AND issued_at > ?",
-        (GROUP, _stamp(now), _stamp(now - timedelta(days=TRACK_DAYS)))).fetchall()
-    for row in due:
+    # 3. 到点还没做完的，私信提醒一次
+    for row in conn.execute("SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND reminded_at IS NULL "
+                            "AND remind_at <= ? AND issued_at > ?", (GROUP, _stamp(now), recent_cut)).fetchall():
         text = reminder_text(row)
-        if SEND:
-            try:
-                dws.send_dm_open_id(row["member_open_id"], text)
-            except DwsError as e:
-                print(f"[punish] 提醒 {row['member_name']} 失败，下一轮重试：{e}", flush=True)
-                continue
-        else:
-            print(f"[punish] 演练（没有真的发）：本该私信 {row['member_name']}：{text}", flush=True)
-        conn.execute("UPDATE punishments SET reminded_at = ? WHERE id = ?", (_stamp(now), row["id"]))
+        if _say(f"私信 {row['member_name']}", lambda: dws.send_dm_open_id(row["member_open_id"], text), text):
+            conn.execute("UPDATE punishments SET reminded_at = ? WHERE id = ?", (_stamp(now), row["id"]))
+            conn.commit()
+            stats["reminded"] += 1
+
+    # 4. 到点还没回「加一」的，在群里回复原消息并 @ 本人（同一条原消息的人合成一条）
+    late = conn.execute("SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND escalated_at IS NULL "
+                        "AND escalate_at <= ? AND issued_at > ? ORDER BY msg_id, id", (GROUP, _stamp(now), recent_cut)).fetchall()
+    for msg_id in dict.fromkeys(r["msg_id"] for r in late):
+        rows = [r for r in late if r["msg_id"] == msg_id]
+        text = escalation_text(rows)
+        ids = sorted({r["member_open_id"] for r in rows})
+        if _say("群里 @ " + "、".join(r["member_name"] for r in rows),
+                lambda: dws.reply_group_message(GROUP, msg_id, text, ids), text):
+            conn.executemany("UPDATE punishments SET escalated_at = ? WHERE id = ?", [(_stamp(now), r["id"]) for r in rows])
+            conn.commit()
+            stats["escalated"] += len(rows)
+
+    # 5. 每天第一次提醒的时间，私信站长一份日报
+    win = report_window(now)
+    rkey = f"pn_report:{GROUP}"
+    if REPORT_TO and not get_setting(conn, rkey, ""):
+        # 第一次运行：不补发上线之前的日报，从下一个提醒时间开始
+        set_setting(conn, rkey, _stamp(win[1] if win else _at(now - _shift(), REMIND_AT) - timedelta(days=1)))
         conn.commit()
-        stats["reminded"] += 1
+    if win and REPORT_TO and get_setting(conn, rkey, "") < _stamp(win[1]):
+        members = members or dws.group_members(GROUP)
+        to = next((u for u in members if REPORT_TO in member_names(u)), None)
+        text = report_text(conn, *win)
+        if not SEND:
+            text += "\n（演练模式：给同学的私信和群里 @ 都还没有真的发出，只给你发这份日报。）"
+        if not to:
+            print(f"[punish] 群里找不到日报收件人「{REPORT_TO}」", flush=True)
+        else:
+            try:  # 日报只发给站长，演练模式下也发：用它来核对识别得对不对
+                dws.send_dm_open_id(to["openDingtalkId"], text)
+                set_setting(conn, rkey, _stamp(win[1]))
+                conn.commit()
+                stats["report"] = True
+            except DwsError as e:
+                print(f"[punish] 日报发送失败，下一轮重试：{e}", flush=True)
     stats["open"] = conn.execute("SELECT COUNT(*) FROM punishments WHERE group_id = ? AND done_at IS NULL", (GROUP,)).fetchone()[0]
     return stats

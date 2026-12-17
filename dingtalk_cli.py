@@ -183,6 +183,13 @@ class Dws:
         """按 openDingtalkId 私信（群昵称常带花体字和英文名，按姓名找人会找不到或找错）。"""
         self.run("chat", "+messages-send", f"--open-dingtalk-id={open_dingtalk_id}", f"--text={text}", write=True)
 
+    def reply_group_message(self, group: str, message_id: str, text: str, at_open_ids: list[str]) -> None:
+        """以当前用户身份在群里引用回复一条消息，并 @ 这些人（正文里用 <@openDingtalkId> 占位）。"""
+        args = ["chat", "+messages-reply", f"--group={group}", f"--message-id={message_id}", f"--content={text}"]
+        if at_open_ids:
+            args.append(f"--at-open-dingtalk-ids={','.join(at_open_ids)}")
+        self.run(*args, write=True)
+
     # ---------- 找人、私信 ----------
     def find_people(self, name: str) -> list[Person]:
         r = self.run("aisearch", "person", f"--query={name}", "--dimension", "name")

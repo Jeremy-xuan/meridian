@@ -496,6 +496,9 @@ def main() -> None:
             try:
                 if conn.execute("SELECT 1 FROM dingtalk_bind_requests WHERE status = 'lookup' LIMIT 1").fetchone():
                     process_bind_requests(dws, conn)
+                # 惩罚提醒的 08:30 私信、11:00 群里 @、日报要准时：到点就跑一次，不等 30 分钟一轮
+                if punish.due(conn):
+                    print(f"[punish] {json.dumps(punish.run(dws, conn, get_setting, set_setting), ensure_ascii=False)}", flush=True)
             except Exception:
                 traceback.print_exc()
             finally:
