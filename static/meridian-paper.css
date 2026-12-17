@@ -1118,3 +1118,71 @@ body {
   opacity: 0.78;
   line-height: 1.4;
 }
+
+/* ==================== UNIFIED ARCHIVE TAXONOMY (MULTI-CHANNEL + QUICK TAGS) ==================== */
+.arch-taxonomy-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.arch-tax-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.arch-tax-divider {
+  height: 1px;
+  background: var(--line);
+}
+.arch-taxonomy-box .quick-tag-row {
+  margin: 4px 0 6px;
+}
+.qtag-btn.active {
+  background: var(--ink);
+  color: var(--sheet);
+  border-color: var(--ink);
+}
+.arch-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.arch-meta-pill:hover {
+  background: var(--ink);
+  color: var(--sheet);
+  border-color: var(--ink);
+}
+.arch-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.arch-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.arch-tag-pill:hover {
+  background: var(--ink);
+  color: var(--sheet);
+  border-color: var(--ink);
+}

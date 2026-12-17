@@ -15,6 +15,13 @@
   const isLead = (u = state.user) => u?.role === 'lead';
   const managedChannels = (u = state.user) => new Set(isLead(u) ? u?.managed_channels || [] : []);
   const canManageChannel = (ch, u = state.user) => isStaff(u) || (isLead(u) && managedChannels(u).has(ch));
+  const getItemChannels = (it) => {
+    if (Array.isArray(it?.channels) && it.channels.length) return it.channels;
+    return [it?.channel || '全体通用'];
+  };
+  const formatItemChannels = (it) => getItemChannels(it).join(' · ');
+  const canManageItemChannels = (it, u = state.user) => getItemChannels(it).some((ch) => canManageChannel(ch, u));
+  const ARCH_QUICK_TAGS = ['真题', '模考', '笔记', '模板', 'FRQ', '文书', '书单', '竞赛'];
   const roleLabel = (role) => ({ teacher: '老师', admin: '主班委', lead: '项目负责人', member: '同学' }[role] || '同学');
   const effectiveTaskStatus = (t) =>
     isTeacher() && t?.kind === 'class' ? ((t.todo_members || []).length > 0 || (t.done_members || []).length === 0 ? 'todo' : 'done') : t.status;
@@ -58,6 +65,7 @@
     archiveAutoApprove: true,
     archiveMaxUploadMb: 25,
     archFilterShelfId: 'all',
+    archFilterChannel: 'all',
     archFilterType: 'all',
     archFilterSubOnly: true,
     archFilterQuery: '',
@@ -73,7 +81,7 @@
     archCompScope: 'class',
     archCompType: 'file',
     archCompShelfId: null,
-    archCompChannel: '全体通用',
+    archCompChannels: ['全体通用'],
     archCompFolderId: '',
     archCompLinkedTasks: [],
     archUploadedFile: null,
@@ -2482,7 +2490,10 @@
         curMin = locate(ev.clientX, ev.clientY).min;
         paintGhost();
       };
+      let finished = false;
       const onUp = () => {
+        if (finished) return;
+        finished = true;
         colsArea.removeEventListener('pointermove', onMove);
         colsArea.removeEventListener('pointerup', onUp);
         colsArea.removeEventListener('pointercancel', onUp);
@@ -2929,7 +2940,7 @@
         <div class="arch-row-right">
           ${!hideShelf ? `<span class="arch-shelf-tag">${esc(item.shelf)}</span>` : ''}
           ${!inOpenFolder && item.folder_id ? `<span class="arch-link-chip">${FOLDER_SVG}${esc(getFolderFullPathName(item.folder_id, state.archiveFolders) || item.folder_name)}</span>` : ''}
-          <span style="display:inline-flex;align-items:center;gap:4px"><i class="${shapeCls}" style="width:5px;height:5px"></i>${esc(item.channel)}</span>
+          <span style="display:inline-flex;align-items:center;gap:4px"><i class="${shapeCls}" style="width:5px;height:5px"></i>${esc(formatItemChannels(item))}</span>
           <span class="mono-xs">v${item.version_num || 1}</span>
           <span>@${esc(item.creator_name || '同学')}</span>
           ${linksCount ? `<span>· ${linksCount} 关联DDL</span>` : ''}
@@ -2946,7 +2957,7 @@
 
   function getBrokenAlertItems() {
     return (state.archiveItems || []).filter(
-      (it) => it.scope === 'class' && it.link_broken_count > 0 && (canManageChannel(it.channel) || it.created_by === state.user?.id)
+      (it) => it.scope === 'class' && it.link_broken_count > 0 && (canManageItemChannels(it) || it.created_by === state.user?.id)
     );
   }
 
@@ -3350,7 +3361,7 @@
                       if ((it.tags || []).length) subParts.push(it.tags.slice(0, 3).map((t) => `#${t}`).join(' '));
                       if (it.link_broken_count > 0) subParts.push(`⚠ ${it.link_broken_count}人反馈失效`);
                       return `
-                        <button type="button" class="arch-v2-spine ${design.cls} ${isPinned ? 'is-pinned' : ''} ${isPending ? 'is-pending' : ''}" style="width:${design.w}px;height:${design.h}px" data-action="open-archive-item" data-id="${it.id}" data-tip-kicker="${esc(`${sm.label} · ${it.channel} · v${it.version_num || 1}${isPinned ? ' · ★置顶' : ''}`)}" data-tip-title="${esc(it.title)}" data-tip-sub="${esc(subParts.join(' · '))}">
+                        <button type="button" class="arch-v2-spine ${design.cls} ${isPinned ? 'is-pinned' : ''} ${isPending ? 'is-pending' : ''}" style="width:${design.w}px;height:${design.h}px" data-action="open-archive-item" data-id="${it.id}" data-tip-kicker="${esc(`${sm.label} · ${formatItemChannels(it)} · v${it.version_num || 1}${isPinned ? ' · ★置顶' : ''}`)}" data-tip-title="${esc(it.title)}" data-tip-sub="${esc(subParts.join(' · '))}">
                           <div class="arch-v2-spine-top">
                             <span class="arch-v2-headband" style="background:${isPinned ? 'var(--signal)' : sm.color}"></span>
                             <span class="arch-v2-code" style="color:${isPinned ? 'var(--paper)' : sm.color}">${sm.code}</span>
@@ -3400,6 +3411,24 @@
     if (ddVal) ddVal.textContent = typeLbl;
     $$('[data-dd-opt="archtype"]').forEach((o) => o.classList.toggle('active', o.dataset.val === state.archFilterType));
 
+    const chDdVal = $('#dd-val-archch');
+    if (chDdVal) chDdVal.textContent = state.archFilterChannel === 'all' ? '全部' : state.archFilterChannel;
+    const chDdMenu = $('#arch-ch-dd-menu');
+    if (chDdMenu) {
+      const chNames = (state.channels || []).map((c) => c.name);
+      if (state.archFilterChannel !== 'all' && !chNames.includes(state.archFilterChannel)) {
+        state.archFilterChannel = 'all';
+        if (chDdVal) chDdVal.textContent = '全部';
+      }
+      chDdMenu.innerHTML = [
+        `<button type="button" class="arch-dd-opt ${state.archFilterChannel === 'all' ? 'active' : ''}" data-dd-opt="archch" data-val="all" data-lbl="全部"><span>全部学科</span><i>✓</i></button>`,
+        ...chNames.map(
+          (name) =>
+            `<button type="button" class="arch-dd-opt ${state.archFilterChannel === name ? 'active' : ''}" data-dd-opt="archch" data-val="${esc(name)}" data-lbl="${esc(name)}"><span>${esc(name)}</span><i>✓</i></button>`
+        ),
+      ].join('');
+    }
+
     const bannerEl = $('#arch-broken-banner');
     if (bannerEl) {
       const brokenAlerts = getBrokenAlertItems();
@@ -3422,7 +3451,7 @@
     }
 
     const q = (state.archFilterQuery || '').trim().toLowerCase();
-    const hasSearchOrType = Boolean(q || state.archFilterType !== 'all');
+    const hasSearchOrType = Boolean(q || state.archFilterType !== 'all' || state.archFilterChannel !== 'all');
     const browseMode = state.archBrowseMode === 'ledger' ? 'ledger' : 'spines';
     const useV2Stage = !hasSearchOrType && browseMode === 'spines';
 
@@ -3475,8 +3504,9 @@
         if (state.archFilterSubOnly && !it.is_subscribed) return false;
       }
       if (state.archFilterType !== 'all' && it.item_type !== state.archFilterType) return false;
+      if (state.archFilterChannel !== 'all' && !getItemChannels(it).includes(state.archFilterChannel)) return false;
       if (q) {
-        const hay = `${it.title} ${it.summary} ${it.shelf} ${it.channel} ${it.folder_name || ''} ${it.creator_name} ${(it.tags || []).join(' ')}`.toLowerCase();
+        const hay = `${it.title} ${it.summary} ${it.shelf} ${getItemChannels(it).join(' ')} ${it.folder_name || ''} ${it.creator_name} ${(it.tags || []).map((t) => `#${t} ${t}`).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -3500,7 +3530,7 @@
         const isSub = c.is_mandatory || subs.has(c.name);
         const taskCount = state.allClassTasks.filter((t) => t.approval_status === 'approved' && t.channel === c.name).length;
         const chItems = state.archiveItems.filter(
-          (it) => it.scope === 'class' && it.approval_status === 'approved' && it.channel === c.name
+          (it) => it.scope === 'class' && it.approval_status === 'approved' && getItemChannels(it).includes(c.name)
         );
         return `
           <div class="arch-drawer-card">
@@ -3517,13 +3547,14 @@
                 chItems.length
                   ? chItems
                       .slice(0, 3)
-                      .map(
-                        (it) => `
+                      .map((it) => {
+                        const others = getItemChannels(it).filter((x) => x !== c.name);
+                        return `
                     <button type="button" class="arch-drawer-item-btn" data-action="open-archive-item" data-id="${it.id}">
-                      <span>[${esc(it.shelf)}] ${esc(it.title)}</span>
+                      <span>[${esc(it.shelf)}] ${esc(it.title)}${others.length ? ` <small style="color:var(--ink-3)">+${esc(others[0])}</small>` : ''}</span>
                       <em>v${it.version_num}</em>
-                    </button>`
-                      )
+                    </button>`;
+                      })
                       .join('')
                   : `<p style="margin:6px 0">该科目抽屉暂未收录公开资料，点击下方即可立即上传第一份。</p>`
               }
@@ -3583,11 +3614,11 @@
     const pendingShelves = state.archiveShelves.filter((s) => s.approval_status === 'pending');
     const approvedShelves = getApprovedShelves();
     const pendingItems = state.archiveItems.filter(
-      (it) => it.scope === 'class' && it.approval_status === 'pending' && canManageChannel(it.channel)
+      (it) => it.scope === 'class' && it.approval_status === 'pending' && canManageItemChannels(it)
     );
     const brokenAlerts = getBrokenAlertItems();
     const classApproved = state.archiveItems.filter((it) => it.scope === 'class' && it.approval_status === 'approved');
-    const leadApproved = leadMode ? classApproved.filter((it) => canManageChannel(it.channel)) : [];
+    const leadApproved = leadMode ? classApproved.filter((it) => canManageItemChannels(it)) : [];
     const myShared = state.archiveItems.filter((it) => it.scope === 'class' && it.created_by === state.user.id);
     const showPendingQueue = (isAdmin || leadMode) && (!state.archiveAutoApprove || pendingItems.length > 0);
     if (asideTitle) {
@@ -3698,7 +3729,7 @@
       ? rows
           .map(
             (it) => {
-              const canMod = canManageChannel(it.channel);
+              const canMod = canManageItemChannels(it);
               return `
           <div class="arch-ver-row" style="flex-direction:column;align-items:stretch;gap:8px;margin-bottom:10px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -3755,7 +3786,7 @@
       closeArchiveDetail();
       return;
     }
-    const isAdmin = canManageChannel(item.channel);
+    const isAdmin = canManageItemChannels(item);
     const canEdit = item.scope === 'personal' ? item.created_by === state.user.id : isAdmin || item.created_by === state.user.id;
     const isPending = item.scope === 'class' && item.approval_status === 'pending';
     const ext = (item.file_name || '').split('.').pop()?.toLowerCase() || '';
@@ -3854,7 +3885,7 @@
           <span style="color:var(--line-2)">/</span>
           <span class="folio-scope-chip ${item.scope === 'personal' ? 'per' : ''}">${item.scope === 'personal' ? '私人资料柜' : isPending ? '待审投稿' : '班级共享'}</span>
           <span class="arch-shelf-tag">${esc(item.shelf)} 柜</span>
-          <span>${esc(item.channel)}</span>
+          ${getItemChannels(item).map((ch) => `<button type="button" class="arch-meta-pill" data-action="arch-filter-ch" data-ch="${esc(ch)}" title="按「${esc(ch)}」筛选资料">${esc(ch)}</button>`).join('')}
         </div>
         <button type="button" class="sq-btn" data-action="close-arch-detail" aria-label="关闭资料详情">${SVG.close}</button>
       </header>
@@ -3863,6 +3894,7 @@
         <div>
           <h1 class="folio-title">${esc(item.title)}</h1>
           <div class="folio-cd-exact">上传者 ${esc(item.creator_name)} · 更新于 ${esc((item.updated_at || '').replace('T', ' ').slice(0, 16))} · 版本 v${item.version_num}</div>
+          ${(item.tags || []).length ? `<div class="arch-detail-tags">${item.tags.map((tg) => `<button type="button" class="arch-tag-pill" data-action="arch-filter-tag" data-tag="${esc(tg)}" title="按 #${esc(tg)} 筛选资料">#${esc(tg)}</button>`).join('')}</div>` : ''}
           ${item.summary ? `<p style="margin-top:10px;font-size:13.5px;color:var(--ink-2);line-height:1.65">${esc(item.summary)}</p>` : ''}
         </div>
 
@@ -3987,7 +4019,11 @@
         (state.archFilterShelfId !== 'all'
           ? Number(state.archFilterShelfId)
           : approvedShelves[0]?.id || null);
-    state.archCompChannel = isEdit ? it.channel : opts.channel || '全体通用';
+    state.archCompChannels = isEdit
+      ? getItemChannels(it).slice(0, 2)
+      : opts.channels && opts.channels.length
+        ? opts.channels.slice(0, 2)
+        : [opts.channel || '全体通用'];
     state.archCompFolderId = isEdit
       ? it.folder_id ? String(it.folder_id) : ''
       : opts.folderId
@@ -4048,10 +4084,28 @@
     $('#arch-field-note').classList.toggle('hidden', tp !== 'note');
 
     const chList = state.channels.map((c) => c.name);
-    if (!chList.includes(state.archCompChannel)) state.archCompChannel = chList[0] || '全体通用';
+    let selectedChs = (state.archCompChannels || []).filter((n) => chList.includes(n));
+    if (!selectedChs.length) selectedChs = [chList[0] || '全体通用'];
+    if (selectedChs.length > 1 && selectedChs.includes('全体通用')) {
+      selectedChs = selectedChs.filter((n) => n !== '全体通用');
+    }
+    state.archCompChannels = selectedChs.slice(0, 2);
+    const chCountEl = $('#arch-comp-ch-count');
+    if (chCountEl) chCountEl.textContent = `已选 ${state.archCompChannels.length} / 2`;
     $('#arch-comp-channel-chips').innerHTML = chList
-      .map((name) => `<button type="button" class="chip-btn ${state.archCompChannel === name ? 'active' : ''}" data-arch-comp-ch="${esc(name)}">${esc(name)}</button>`)
+      .map((name) => `<button type="button" class="chip-btn ${state.archCompChannels.includes(name) ? 'active' : ''}" data-arch-comp-ch="${esc(name)}">${esc(name)}</button>`)
       .join('');
+
+    const archQuickWrap = $('#arch-comp-quick-tags');
+    if (archQuickWrap) {
+      const curTags = ($('#arch-comp-tags')?.value || '')
+        .split(/[,，\s]+/)
+        .map((x) => x.replace(/^#/, '').trim())
+        .filter(Boolean);
+      archQuickWrap.innerHTML = ARCH_QUICK_TAGS.map(
+        (tg) => `<button type="button" class="qtag-btn ${curTags.includes(tg) ? 'active' : ''}" data-arch-qtag="${esc(tg)}">#${esc(tg)}</button>`
+      ).join('');
+    }
 
     const folderSel = $('#arch-comp-folder');
     if (folderSel) {
@@ -4537,7 +4591,7 @@
     state.compChannel = isEdit ? t.channel : state.compScope === 'class' ? '全体通用' : '个人事务';
     state.compPrio = isEdit ? t.default_priority || t.effective_priority || 'medium' : 'medium';
     // 新建个人任务默认开启隐私模式（班委看不到），想公开再手动关掉
-    state.compPrivate = isEdit && t.kind === 'personal' ? Boolean(t.is_private) : true;
+    state.compPrivate = isEdit && t.kind === 'personal' ? Boolean(t.is_private) : false;
 
     $('#comp-title').value = isEdit ? t.title : '';
 
@@ -5466,6 +5520,14 @@
         }
       });
     });
+    $('#arch-ch-dd-menu')?.addEventListener('click', (e) => {
+      const opt = e.target.closest('[data-dd-opt="archch"]');
+      if (!opt) return;
+      e.stopPropagation();
+      state.archFilterChannel = opt.dataset.val || 'all';
+      closeAllArchDD();
+      renderArchiveGalleryView();
+    });
     $$('[data-dd-opt]').forEach((opt) => {
       opt.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -5808,8 +5870,49 @@
     $('#arch-comp-channel-chips')?.addEventListener('click', (e) => {
       const b = e.target.closest('[data-arch-comp-ch]');
       if (!b) return;
-      state.archCompChannel = b.dataset.archCompCh;
+      const ch = b.dataset.archCompCh;
+      let cur = Array.isArray(state.archCompChannels) ? [...state.archCompChannels] : ['全体通用'];
+      if (ch === '全体通用') {
+        cur = ['全体通用'];
+      } else {
+        cur = cur.filter((x) => x !== '全体通用');
+        if (cur.includes(ch)) {
+          cur = cur.filter((x) => x !== ch);
+          if (!cur.length) cur = ['全体通用'];
+        } else if (cur.length >= 2) {
+          toast('每份资料最多选择 2 个学科频道，请先点掉一个再换选', true);
+          return;
+        } else {
+          cur.push(ch);
+        }
+      }
+      state.archCompChannels = cur;
       syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+    });
+    $('#arch-comp-quick-tags')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-arch-qtag]');
+      if (!b) return;
+      const tg = b.dataset.archQtag;
+      const inp = $('#arch-comp-tags');
+      if (!inp) return;
+      const cur = inp.value
+        .split(/[,，\s]+/)
+        .map((x) => x.replace(/^#/, '').trim())
+        .filter(Boolean);
+      const next = cur.includes(tg) ? cur.filter((x) => x !== tg) : [...cur, tg];
+      inp.value = next.join(', ');
+      syncArchiveComposerUI(Boolean($('#arch-edit-id').value));
+    });
+    $('#arch-comp-tags')?.addEventListener('input', () => {
+      const archQuickWrap = $('#arch-comp-quick-tags');
+      if (!archQuickWrap) return;
+      const cur = ($('#arch-comp-tags')?.value || '')
+        .split(/[,，\s]+/)
+        .map((x) => x.replace(/^#/, '').trim())
+        .filter(Boolean);
+      archQuickWrap.querySelectorAll('[data-arch-qtag]').forEach((btn) => {
+        btn.classList.toggle('active', cur.includes(btn.dataset.archQtag));
+      });
     });
     $('#arch-comp-tasks-chips')?.addEventListener('click', (e) => {
       const b = e.target.closest('[data-arch-link-task]');
@@ -5852,11 +5955,13 @@
         return { kind, id: Number(id) };
       });
       const folderVal = $('#arch-comp-folder')?.value || '';
+      const selectedChs = (state.archCompChannels && state.archCompChannels.length) ? state.archCompChannels.slice(0, 2) : ['全体通用'];
       const payload = {
         title: $('#arch-comp-name').value.trim(),
         summary: $('#arch-comp-summary').value.trim(),
         shelf_id: Number(state.archCompShelfId) || null,
-        channel: state.archCompChannel,
+        channel: selectedChs[0],
+        channels: selectedChs,
         folder_id: folderVal ? Number(folderVal) : null,
         tags: $('#arch-comp-tags').value.trim(),
         linked_tasks: linkedTasks,
@@ -5998,6 +6103,7 @@
 
     $('#composer-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (state.compSubmitting) return;
       const editId = $('#comp-edit-id').value;
       const editKind = $('#comp-edit-kind').value;
       const isRange = state.compTimeKind === 'range';
@@ -6016,6 +6122,13 @@
       if (isRange && !payload.start_at) return toast('请选择时间区间的开始时间', true);
       if (isRange && parseDue(payload.start_at) >= parseDue(payload.due_at)) {
         return toast('时间区间的结束时间必须晚于开始时间', true);
+      }
+      state.compSubmitting = true;
+      const submitBtn = $('#composer-submit-btn');
+      const prevBtnText = submitBtn ? submitBtn.textContent : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = '提交中…';
       }
       try {
         if (editId) {
@@ -6052,6 +6165,12 @@
         await refreshAllData();
       } catch (err) {
         toast(err.message, true);
+      } finally {
+        state.compSubmitting = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          if (prevBtnText) submitBtn.textContent = prevBtnText;
+        }
       }
     });
 
@@ -6347,6 +6466,22 @@
         openArchiveDetail(mid);
       } else if (act === 'close-arch-detail') {
         closeArchiveDetail();
+      } else if (act === 'arch-filter-ch') {
+        const ch = actEl.dataset.ch || 'all';
+        closeArchiveDetail();
+        state.archFilterChannel = ch;
+        state.archActiveClassFolderId = null;
+        setArchLens('spines');
+        toast(`已按学科「${ch}」筛选资料`);
+      } else if (act === 'arch-filter-tag') {
+        const tg = actEl.dataset.tag || '';
+        closeArchiveDetail();
+        state.archFilterQuery = `#${tg}`;
+        const inp = $('#arch-search');
+        if (inp) inp.value = `#${tg}`;
+        state.archActiveClassFolderId = null;
+        setArchLens('spines');
+        toast(`已按标签 #${tg} 筛选资料`);
       } else if (act === 'arch-new-in-ch') {
         openArchiveComposer({ scope: 'class', channel: actEl.dataset.ch });
       } else if (act === 'arch-copy-code') {

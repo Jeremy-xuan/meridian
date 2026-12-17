@@ -77,6 +77,46 @@ def split_tags(raw: str) -> list[str]:
     return [t.strip() for t in (raw or "").split(",") if t.strip()]
 
 
+def normalize_item_channels(raw_channels=None, fallback_channel: str = "全体通用") -> list[str]:
+    items: list[str] = []
+    if isinstance(raw_channels, list):
+        items = [str(x).strip() for x in raw_channels if str(x).strip()]
+    elif isinstance(raw_channels, str) and raw_channels.strip():
+        s = raw_channels.strip()
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    items = [str(x).strip() for x in parsed if str(x).strip()]
+            except Exception:
+                items = []
+        if not items:
+            items = [p.strip() for p in re.split(r"[,，/|]+", s) if p.strip()]
+    if not items:
+        fb = str(fallback_channel or "").strip() or "全体通用"
+        items = [fb]
+    seen: list[str] = []
+    for ch in items:
+        if ch and ch not in seen:
+            seen.append(ch[:32])
+    if len(seen) > 1 and "全体通用" in seen:
+        seen = [c for c in seen if c != "全体通用"]
+    return seen[:2] if seen else ["全体通用"]
+
+
+def parse_item_channels(row) -> list[str]:
+    keys = row.keys() if hasattr(row, "keys") else ()
+    raw_ch_list = row["channels"] if "channels" in keys else ""
+    fallback = row["channel"] if "channel" in keys else "全体通用"
+    return normalize_item_channels(raw_ch_list, fallback)
+
+
+def can_manage_any_channel(user_row: sqlite3.Row, channels: list[str]) -> bool:
+    if is_staff(user_row):
+        return True
+    return any(can_manage_channel(user_row, ch) for ch in (channels or []))
+
+
 def sanitize_filename(raw_name: str) -> tuple[str, str]:
     decoded = unquote(str(raw_name or "")).replace("\\", "/").split("/")[-1].strip()
     decoded = re.sub(r"[\x00-\x1f<>:\"|?*]+", "_", decoded).strip(". ")
@@ -272,13 +312,13 @@ def can_view_item(item_row: sqlite3.Row, user_row: sqlite3.Row) -> bool:
         return item_row["created_by"] == user_row["id"]
     if item_row["approval_status"] == "approved":
         return True
-    return item_row["created_by"] == user_row["id"] or can_manage_channel(user_row, item_row["channel"])
+    return item_row["created_by"] == user_row["id"] or can_manage_any_channel(user_row, parse_item_channels(item_row))
 
 
 def can_edit_item(item_row: sqlite3.Row, user_row: sqlite3.Row) -> bool:
     if item_row["scope"] == "personal":
         return item_row["created_by"] == user_row["id"]
-    return item_row["created_by"] == user_row["id"] or can_manage_channel(user_row, item_row["channel"])
+    return item_row["created_by"] == user_row["id"] or can_manage_any_channel(user_row, parse_item_channels(item_row))
 
 
 def sync_links_for_item(conn: sqlite3.Connection, item_id: int, scope: str, raw_links, user_row: sqlite3.Row) -> None:
@@ -358,7 +398,7 @@ def get_linked_materials_map(conn: sqlite3.Connection, user_id: int) -> dict[tup
         SELECT l.task_kind, l.task_id, ai.id, ai.title,
                COALESCE(asv.name, ai.shelf) AS shelf_name,
                COALESCE(asv.code, '') AS shelf_code,
-               ai.shelf_id, ai.channel, ai.item_type, ai.scope,
+               ai.shelf_id, ai.channel, ai.channels, ai.item_type, ai.scope,
                ai.file_name, ai.file_size, ai.external_url, ai.declared_size, ai.version_num
         FROM archive_task_links l
         JOIN archive_items ai ON ai.id = l.item_id
@@ -371,6 +411,7 @@ def get_linked_materials_map(conn: sqlite3.Connection, user_id: int) -> dict[tup
     mapping: dict[tuple[str, int], list[dict]] = {}
     for r in rows:
         key = (r["task_kind"], r["task_id"])
+        item_channels = parse_item_channels(r)
         mapping.setdefault(key, []).append(
             {
                 "id": r["id"],
@@ -378,7 +419,8 @@ def get_linked_materials_map(conn: sqlite3.Connection, user_id: int) -> dict[tup
                 "shelf": r["shelf_name"],
                 "shelf_code": r["shelf_code"],
                 "shelf_id": r["shelf_id"],
-                "channel": r["channel"],
+                "channel": item_channels[0],
+                "channels": item_channels,
                 "item_type": r["item_type"],
                 "scope": r["scope"],
                 "file_name": r["file_name"],
@@ -397,16 +439,9 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
     is_admin = is_staff(user_row)
     managed = get_managed_channels(user_row)
 
-    if is_admin:
+    if is_admin or managed:
         where_clause = "(ai.scope = 'class' OR (ai.scope = 'personal' AND ai.created_by = ?))"
         params = (user_row["id"],)
-    elif managed:
-        ch_ph = ",".join("?" for _ in managed)
-        where_clause = (
-            f"((ai.scope = 'class' AND (ai.approval_status = 'approved' OR ai.created_by = ? OR ai.channel IN ({ch_ph}))) "
-            "OR (ai.scope = 'personal' AND ai.created_by = ?))"
-        )
-        params = (user_row["id"], *managed, user_row["id"])
     else:
         where_clause = (
             "((ai.scope = 'class' AND (ai.approval_status = 'approved' OR ai.created_by = ?)) "
@@ -414,7 +449,7 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
         )
         params = (user_row["id"], user_row["id"])
 
-    rows = conn.execute(
+    raw_rows = conn.execute(
         f"""
         SELECT ai.*, u.display_name AS creator_name, u.role AS creator_role,
                af.name AS folder_name,
@@ -429,6 +464,7 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
         """,
         params,
     ).fetchall()
+    rows = raw_rows if is_admin else [r for r in raw_rows if can_view_item(r, user_row)]
 
     if is_admin:
         shelf_where = "1=1"
@@ -608,6 +644,12 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
             except Exception:
                 milestones = []
         ext = os.path.splitext(r["file_name"] or "")[1].lower()
+        item_channels = parse_item_channels(r)
+        is_sub = (
+            (r["scope"] == "personal")
+            or ("全体通用" in item_channels)
+            or any(ch in subs for ch in item_channels)
+        )
         items.append(
             {
                 "id": r["id"],
@@ -616,7 +658,8 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
                 "shelf": r["shelf_name"],
                 "shelf_id": r["shelf_id"] if "shelf_id" in r.keys() else None,
                 "shelf_code": r["shelf_code"],
-                "channel": r["channel"],
+                "channel": item_channels[0],
+                "channels": item_channels,
                 "folder_id": r["folder_id"] if "folder_id" in r.keys() else None,
                 "folder_name": r["folder_name"] if "folder_name" in r.keys() and r["folder_name"] else "",
                 "item_type": r["item_type"],
@@ -643,7 +686,7 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
                 "download_count": r["download_count"],
                 "created_by": r["created_by"],
                 "creator_name": r["creator_name"] or "同学",
-                "is_subscribed": (r["channel"] in subs) or (r["channel"] == "全体通用") or (r["scope"] == "personal"),
+                "is_subscribed": is_sub,
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
             }
@@ -659,11 +702,10 @@ def list_archive_payload(conn: sqlite3.Connection, user_row: sqlite3.Row) -> dic
             "SELECT COUNT(*) FROM archive_items WHERE scope = 'class' AND approval_status = 'pending'"
         ).fetchone()[0]
     elif managed:
-        ch_ph = ",".join("?" for _ in managed)
-        pending_count = conn.execute(
-            f"SELECT COUNT(*) FROM archive_items WHERE scope = 'class' AND approval_status = 'pending' AND channel IN ({ch_ph})",
-            managed,
-        ).fetchone()[0]
+        pending_rows = conn.execute(
+            "SELECT channel, channels FROM archive_items WHERE scope = 'class' AND approval_status = 'pending'"
+        ).fetchall()
+        pending_count = sum(1 for pr in pending_rows if can_manage_any_channel(user_row, parse_item_channels(pr)))
     else:
         pending_count = 0
     return {
@@ -888,7 +930,9 @@ def delete_archive_folder(conn: sqlite3.Connection, folder_id: int, user_row: sq
 def create_archive_item(conn: sqlite3.Connection, data: dict, user_row: sqlite3.Row) -> dict:
     title = str(data.get("title", "")).strip()
     summary = str(data.get("summary", "")).strip()[:400]
-    channel = str(data.get("channel", "全体通用")).strip() or "全体通用"
+    item_channels = normalize_item_channels(data.get("channels"), data.get("channel", "全体通用"))
+    channel = item_channels[0]
+    channels_json = json.dumps(item_channels, ensure_ascii=False)
     item_type = str(data.get("item_type", "file")).strip().lower()
     scope = str(data.get("scope", "class")).strip().lower()
     is_private = 1 if (scope == "personal" and data.get("is_private", True)) else 0
@@ -929,18 +973,18 @@ def create_archive_item(conn: sqlite3.Connection, data: dict, user_row: sqlite3.
         is_pinned = 0
     else:
         auto_ok = get_setting(conn, "archive_auto_approve", "1") == "1"
-        approval_status = "approved" if (can_manage_channel(user_row, channel) or auto_ok) else "pending"
-        is_pinned = 1 if (can_manage_channel(user_row, channel) and data.get("is_pinned")) else 0
+        approval_status = "approved" if (can_manage_any_channel(user_row, item_channels) or auto_ok) else "pending"
+        is_pinned = 1 if (can_manage_any_channel(user_row, item_channels) and data.get("is_pinned")) else 0
 
     ts = now_iso()
     cur = conn.execute(
         """
         INSERT INTO archive_items (
-            title, summary, shelf, shelf_id, channel, folder_id, item_type, scope, is_private, approval_status, is_pinned,
+            title, summary, shelf, shelf_id, channel, channels, folder_id, item_type, scope, is_private, approval_status, is_pinned,
             tags, body_md, external_url, link_provider, extract_code, declared_size, template_json,
             file_name, stored_name, file_size, file_mime, file_sha256,
             version_num, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
         """,
         (
             title,
@@ -948,6 +992,7 @@ def create_archive_item(conn: sqlite3.Connection, data: dict, user_row: sqlite3.
             shelf_name,
             shelf_id,
             channel,
+            channels_json,
             folder_id,
             item_type,
             scope,
@@ -1127,9 +1172,15 @@ def update_archive_item(conn: sqlite3.Connection, item_id: int, data: dict, user
         updates.append("shelf = ?")
         params.append(sname)
 
-    if "channel" in data:
+    if "channels" in data or "channel" in data:
+        new_channels = normalize_item_channels(
+            data.get("channels"),
+            data.get("channel", item["channel"]),
+        )
         updates.append("channel = ?")
-        params.append(str(data["channel"]).strip() or "全体通用")
+        params.append(new_channels[0])
+        updates.append("channels = ?")
+        params.append(json.dumps(new_channels, ensure_ascii=False))
 
     if "folder_id" in data:
         fid = _resolve_folder_id(conn, data["folder_id"], item["scope"], user_row)
@@ -1175,7 +1226,7 @@ def update_archive_item(conn: sqlite3.Connection, item_id: int, data: dict, user
         params.append(1 if data["is_private"] else 0)
 
     if "approval_status" in data and item["scope"] == "class":
-        if not can_manage_channel(user_row, item["channel"]):
+        if not can_manage_any_channel(user_row, parse_item_channels(item)):
             raise PermissionError("仅主班委、老师或该项目负责人可审核公开资料")
         st = str(data["approval_status"]).strip().lower()
         if st not in ("approved", "pending"):
@@ -1184,7 +1235,7 @@ def update_archive_item(conn: sqlite3.Connection, item_id: int, data: dict, user
         params.append(st)
 
     if "is_pinned" in data and item["scope"] == "class":
-        if not can_manage_channel(user_row, item["channel"]):
+        if not can_manage_any_channel(user_row, parse_item_channels(item)):
             raise PermissionError("仅主班委、老师或该项目负责人可置顶资料")
         updates.append("is_pinned = ?")
         params.append(1 if data["is_pinned"] else 0)
@@ -1256,7 +1307,7 @@ def apply_archive_template(conn: sqlite3.Connection, item_id: int, user_row: sql
             """
             INSERT INTO personal_tasks (
                 user_id, title, description, personal_note, start_at, due_at, channel, tags, priority, status, is_private, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 'todo', 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 'todo', 0, ?, ?)
             """,
             (
                 user_row["id"],
