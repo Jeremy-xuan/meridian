@@ -152,7 +152,9 @@ class PunishTest(unittest.TestCase):
         msg["reactions"] = {"details": [{"emoji": "加一", "replyUsers": ["周怡君"]}]}  # 周怡君提醒前就做完了
         self.set_now("12-17 09:31")
         self.run_round(dws)
-        self.assertEqual(sorted(x[0] for x in dws.dms), ["o-wu", "o-wu"])
+        self.assertEqual([x[0] for x in dws.dms], ["o-wu"])  # 同一个人的两项合成一条私信
+        self.assertIn("120个波比（非厨房未打扫（昨日））、60个波比（非厨房未打扫（今日））", dws.dms[0][1])
+        self.assertIn("在 12-16 11:51 记的", dws.dms[0][1])  # 北京 12:51 = 泰国 11:51：发给同学的一律用当地时间
         self.assertIn("回「加一」", dws.dms[0][1])
         self.assertIn("11:00 前没回的，会在群里 @ 你", dws.dms[0][1])
         self.set_now("12-17 12:01")
@@ -160,8 +162,8 @@ class PunishTest(unittest.TestCase):
         self.assertEqual(len(dws.replies), 1)  # 同一条原消息的人合成一条群回复
         msg_id, text, ids = dws.replies[0]
         self.assertEqual((msg_id, ids), ("m1", ["o-wu"]))
-        self.assertIn("<@o-wu> 120个波比", text)
-        self.assertIn("<@o-wu> 60个波比", text)
+        self.assertIn("<@o-wu> 120个波比、60个波比", text)  # 每人只 @ 一次
+        self.assertEqual(text.count("<@o-wu>"), 1)
         self.assertNotIn("o-zhou", text)
 
     def test_issuers_list_and_daily_report(self):
@@ -179,7 +181,7 @@ class PunishTest(unittest.TestCase):
         self.assertEqual(len(report), 1)
         self.assertIn("12-16 08:30 – 12-17 08:30", report[0])
         self.assertIn("没有公布惩罚的委员：宫一理", report[0])  # 李汶熹（按 ID 认出）公布了，宫一理没有
-        self.assertIn("吴宇轩 120个波比（非厨房未打扫（昨日））· 李汶熹 ", report[0])  # 日报里显示真名
+        self.assertIn("吴宇轩 120个波比（非厨房未打扫（昨日）） · 李汶熹 12-16 11:51", report[0])  # 日报显示真名和当地时间
         self.assertIn("吴宇轩 120个波比", report[0])
         n = len(dws.dms)
         self.run_round(dws)

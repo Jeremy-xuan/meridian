@@ -279,16 +279,31 @@ def extract(messages: list[dict], members: list[dict], existing: list | None = N
 
 # ---------- 发出去的文字 ----------
 
-def reminder_text(row) -> str:
-    when = row["issued_at"][5:16].replace("T", " ")
-    reason = f"（{row['reason']}）" if row["reason"] else ""
-    return (f"【自动提醒】{row['issuer'] or '委员'} 在 {when} 的群消息里给你记了：{row['amount']}{reason}。\n"
-            f"原消息：「{row['msg_text'][:120]}」\n"
-            f"做完后请在群里那条消息下面回「{DONE_EMOJI}」表情；{ESCALATE_AT} 前没回的，会在群里 @ 你。")
+def _local(stamp: str) -> str:
+    """库里的北京时间 → 当地时间 'MM-DD HH:MM'（发给同学的文字一律用当地时间）。"""
+    return (datetime.fromisoformat(stamp) - _shift()).strftime("%m-%d %H:%M")
+
+
+def _item(r) -> str:
+    return f"{r['amount']}（{r['reason']}）" if r["reason"] else r["amount"]
+
+
+def reminder_text(rows) -> str:
+    """同一个人这次到点的所有惩罚合成一条私信；每项附原消息，认错了一眼能看出来。"""
+    lines = ["【自动提醒】你有还没确认完成的惩罚："]
+    for msg_id in dict.fromkeys(r["msg_id"] for r in rows):
+        same = [r for r in rows if r["msg_id"] == msg_id]
+        lines.append(f"- {same[0]['issuer'] or '委员'} 在 {_local(same[0]['issued_at'])} 记的：{'、'.join(_item(r) for r in same)}")
+        lines.append(f"  原消息：「{same[0]['msg_text'][:120]}」")
+    lines.append(f"做完后请在群里那条消息下面回「{DONE_EMOJI}」表情；{ESCALATE_AT} 前没回的，会在群里 @ 你。")
+    return "\n".join(lines)
 
 
 def escalation_text(rows) -> str:
-    items = "；".join(f"<@{r['member_open_id']}> {r['amount']}" for r in rows)
+    per = {}
+    for r in rows:
+        per.setdefault(r["member_open_id"], []).append(r["amount"])
+    items = "；".join(f"<@{oid}> {'、'.join(amounts)}" for oid, amounts in per.items())
     return f"【自动提醒】这条消息里的惩罚还没有回「{DONE_EMOJI}」确认完成：{items}。做完请在原消息下回「{DONE_EMOJI}」。"
 
 
@@ -304,8 +319,7 @@ def report_text(conn, start: datetime, end: datetime) -> str:
     new = conn.execute("SELECT * FROM punishments WHERE group_id = ? AND issued_at >= ? AND issued_at < ? ORDER BY issued_at",
                        (GROUP, _stamp(start), _stamp(end))).fetchall()
     lines.append(f"识别到的惩罚 {len(new)} 条（今早已私信提醒，原消息附在提醒里，认错了请告诉站长）：" if new else "识别到的惩罚：无")
-    lines += [f"- {r['member_name']} {r['amount']}（{r['reason']}）· {r['issuer']} {fmt(datetime.fromisoformat(r['issued_at']))}"
-              for r in new]
+    lines += [f"- {r['member_name']} {_item(r)} · {r['issuer']} {_local(r['issued_at'])}" for r in new]
     undone = conn.execute(
         "SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND escalated_at IS NOT NULL AND issued_at > ?",
         (GROUP, _stamp(end - timedelta(days=TRACK_DAYS)))).fetchall()
@@ -407,14 +421,16 @@ def run(dws: Dws, conn, get_setting, set_setting) -> dict:
     conn.commit()
     recent_cut = _stamp(now - timedelta(days=TRACK_DAYS))
 
-    # 3. 到点还没做完的，私信提醒一次
-    for row in conn.execute("SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND reminded_at IS NULL "
-                            "AND remind_at <= ? AND issued_at > ?", (GROUP, _stamp(now), recent_cut)).fetchall():
-        text = reminder_text(row)
-        if _say(f"私信 {row['member_name']}", lambda: dws.send_dm_open_id(row["member_open_id"], text), text):
-            conn.execute("UPDATE punishments SET reminded_at = ? WHERE id = ?", (_stamp(now), row["id"]))
+    # 3. 到点还没做完的，私信提醒一次（同一个人合成一条）
+    due_rows = conn.execute("SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND reminded_at IS NULL "
+                            "AND remind_at <= ? AND issued_at > ? ORDER BY issued_at, id", (GROUP, _stamp(now), recent_cut)).fetchall()
+    for oid in dict.fromkeys(r["member_open_id"] for r in due_rows):
+        rows = [r for r in due_rows if r["member_open_id"] == oid]
+        text = reminder_text(rows)
+        if _say(f"私信 {rows[0]['member_name']}", lambda: dws.send_dm_open_id(oid, text), text):
+            conn.executemany("UPDATE punishments SET reminded_at = ? WHERE id = ?", [(_stamp(now), r["id"]) for r in rows])
             conn.commit()
-            stats["reminded"] += 1
+            stats["reminded"] += len(rows)
 
     # 4. 到点还没回「加一」的，在群里回复原消息并 @ 本人（同一条原消息的人合成一条）
     late = conn.execute("SELECT * FROM punishments WHERE group_id = ? AND done_at IS NULL AND escalated_at IS NULL "
